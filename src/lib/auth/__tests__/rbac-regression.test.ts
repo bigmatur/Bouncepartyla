@@ -623,6 +623,44 @@ test("authorized booking creation keeps customer writes server-side", () => {
   assert.doesNotMatch(migration, /to authenticated/i);
 });
 
+test("authorized booking finalization persists the full graph server-side", () => {
+  const action = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/admin/bookings/new/actions.ts"),
+    "utf8",
+  );
+
+  assert.match(
+    action,
+    /const sessionSupabase =\s*await createClient\(\)[\s\S]*?getUnifiedAccess\(\s*sessionSupabase[\s\S]*?hasStaffPermission\([\s\S]*?"bookings\.create"[\s\S]*?const supabase = createServiceClient\(\)/,
+  );
+  assert.match(
+    action,
+    /insertBookingIdempotently\(\{\s*supabase,/,
+  );
+
+  for (const helper of [
+    "validateRequiredModifierGroups",
+    "validateModifierInventory",
+    "insertBookingItems",
+    "persistTemporaryBookingInventoryRequirements",
+    "cleanupFailedSendToCustomerBooking",
+    "reserveProductComponentsInventory",
+    "insertBookingModifiers",
+    "reserveModifierInventory",
+  ]) {
+    assert.match(
+      action,
+      new RegExp(`async function ${helper}[\\s\\S]*?const supabase = createServiceClient\\(\\)`),
+    );
+  }
+
+  assert.match(
+    action,
+    /async function acquireTemporaryInventoryHold[\s\S]*?const supabase = await createClient\(\)/,
+  );
+  assert.match(action, /await sessionSupabase\.auth\.getUser\(\)/);
+});
+
 test("booking creation time validation uses the authorized server boundary", () => {
   const action = fs.readFileSync(
     path.resolve(process.cwd(), "src/app/admin/bookings/new/actions.ts"),
