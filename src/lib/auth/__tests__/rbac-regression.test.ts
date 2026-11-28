@@ -490,6 +490,13 @@ test("new booking bootstrap stays behind bookings.create and uses explicit servi
     ),
     "utf8",
   );
+  const customerReadMigration = fs.readFileSync(
+    path.resolve(
+      process.cwd(),
+      "supabase/migrations/181_booking_customer_service_read_boundary.sql",
+    ),
+    "utf8",
+  );
 
   assert.ok(page.includes('requireAdminPermission("bookings.create")'));
   assert.ok(page.includes("const privilegedSupabase = createServiceClient()"));
@@ -507,6 +514,9 @@ test("new booking bootstrap stays behind bookings.create and uses explicit servi
   ]) {
     assert.match(migration, new RegExp(`public\\.${table}`));
   }
+
+  assert.match(customerReadMigration, /grant select on table public\.customers to service_role/i);
+  assert.doesNotMatch(customerReadMigration, /to authenticated/i);
 });
 
 test("canonical booking pricing uses a narrow server-only database boundary", () => {
