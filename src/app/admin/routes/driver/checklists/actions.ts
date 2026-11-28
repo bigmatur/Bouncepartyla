@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { ensureWorkStartedAction } from "@/app/time-clock/actions";
+import { getUnifiedAccess } from "@/lib/auth/access";
+import { requireStaffPermission } from "@/lib/auth/permission-guards";
 
 function getString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -93,6 +95,27 @@ function revalidateDriverPages(bookingId?: string, date?: string) {
   }
 }
 
+async function requireChecklistMarkPermissions(params: {
+  supabase: any;
+  needsCleaning?: boolean;
+  damaged?: boolean;
+  missing?: boolean;
+}) {
+  const { supabase, needsCleaning, damaged, missing } = params;
+
+  if (needsCleaning) {
+    await requireStaffPermission(supabase, "inventory.mark_dirty");
+  }
+
+  if (damaged) {
+    await requireStaffPermission(supabase, "inventory.mark_damaged");
+  }
+
+  if (missing) {
+    await requireStaffPermission(supabase, "inventory.mark_missing");
+  }
+}
+
 async function syncChecklistInventoryWorkflow({
   bookingId,
   checklistItemId,
@@ -164,6 +187,13 @@ async function syncChecklistInventoryWorkflow({
   const needsCleaning = Boolean((checklistItem as any).needs_cleaning);
   const damaged = Boolean((checklistItem as any).damaged);
   const missing = Boolean((checklistItem as any).missing);
+
+  await requireChecklistMarkPermissions({
+    supabase,
+    needsCleaning,
+    damaged,
+    missing,
+  });
 
   if (damaged) {
     const damageNotes = notes
@@ -342,6 +372,18 @@ export async function quickToggleDriverChecklistItemAction(formData: FormData) {
     throw new Error("Invalid checklist field.");
   }
 
+  if (field === "needs_cleaning" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_dirty");
+  }
+
+  if (field === "damaged" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_damaged");
+  }
+
+  if (field === "missing" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_missing");
+  }
+
   const now = new Date().toISOString();
 
   const updateData: Record<string, any> = {
@@ -385,6 +427,7 @@ export async function quickToggleDriverChecklistItemAction(formData: FormData) {
 
 export async function updateDriverRouteStopStatusAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const bookingId = getString(formData, "bookingId");
@@ -399,6 +442,8 @@ export async function updateDriverRouteStopStatusAction(formData: FormData) {
     throw new Error("Missing status.");
   }
 
+  const isElevatedRouteEditor = access.can("routes.edit");
+
   // Any real route progress must auto-start the driver's work shift.
   if (["on_the_way", "arrived", "installed", "picked_up", "completed"].includes(status)) {
     try {
@@ -412,28 +457,24 @@ export async function updateDriverRouteStopStatusAction(formData: FormData) {
     }
   }
 
-  const now = new Date().toISOString();
+  if (isElevatedRouteEditor) {
+    const adminResult = await supabase.rpc("admin_update_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  const updateData: Record<string, any> = {
-    status,
-    updated_at: now,
-  };
+    if (adminResult.error) {
+      throw new Error(adminResult.error.message);
+    }
+  } else {
+    const rpcResult = await supabase.rpc("update_my_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  if (status === "arrived") {
-    updateData.arrived_at = now;
-  }
-
-  if (["installed", "picked_up", "completed"].includes(status)) {
-    updateData.completed_at = now;
-  }
-
-  const { error } = await supabase
-    .from("route_stops")
-    .update(updateData)
-    .eq("id", stopId);
-
-  if (error) {
-    throw new Error(error.message);
+    if (rpcResult.error) {
+      throw new Error(rpcResult.error.message);
+    }
   }
 
   revalidateDriverPages(bookingId || undefined, date);

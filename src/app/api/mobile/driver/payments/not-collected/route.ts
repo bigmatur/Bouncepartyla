@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { createServiceClient } from "@/lib/supabase/service";
+import { getUnifiedAccess } from "@/lib/auth/access";
 import {
   enqueueStaffBookingNotification,
   processNotificationQueueBestEffort,
@@ -106,9 +108,21 @@ async function authenticate(request: Request) {
     return { response: unauthorized("Invalid or expired session.") } as const;
   }
 
+  const access = await getUnifiedAccess(supabase);
+  if (
+    !access.profileId ||
+    !access.isActive ||
+    !access.can("preview.driver") ||
+    !access.availableInterfaces.includes("driver") ||
+    !access.driverId
+  ) {
+    return { response: forbidden("Active driver access is required.") } as const;
+  }
+
   const driverResult = await supabase
     .from("route_drivers")
     .select("id, name")
+    .eq("id", access.driverId)
     .eq("auth_user_id", userResult.data.user.id)
     .eq("active", true)
     .is("deleted_at", null)
@@ -124,6 +138,7 @@ async function authenticate(request: Request) {
 
   return {
     supabase,
+    access,
   } as const;
 }
 
@@ -216,7 +231,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const bookingResult = await auth.supabase
+  const bookingResult = await createServiceClient()
     .from("bookings")
     .select("id, booking_number, status, balance_due")
     .eq("id", bookingId)

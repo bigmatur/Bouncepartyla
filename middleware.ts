@@ -1,9 +1,17 @@
-import type { NextRequest } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 
 import { updateSession } from "@/lib/supabase/middleware";
 
 export async function middleware(request: NextRequest) {
-  const response = await updateSession(request);
+  const response =
+    process.env.NODE_ENV !== "production"
+      ? await Promise.race([
+          updateSession(request),
+          new Promise<NextResponse>((resolve) => {
+            setTimeout(() => resolve(NextResponse.next({ request })), 2000);
+          }),
+        ])
+      : await updateSession(request);
 
   if (process.env.NODE_ENV !== "production") {
     response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");

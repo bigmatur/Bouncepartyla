@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { getUnifiedAccess } from "@/lib/auth/access";
+import { requireStaffPermission } from "@/lib/auth/permission-guards";
 
 function getString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -128,6 +130,27 @@ function revalidateDriverPages({
     revalidatePath(`/admin/bookings/${bookingId}/routes`);
     revalidatePath(`/admin/bookings/${bookingId}/workflow`);
     revalidatePath(`/admin/bookings/${bookingId}/photos`);
+  }
+}
+
+async function requireChecklistMarkPermissions(params: {
+  supabase: any;
+  needsCleaning?: boolean;
+  damaged?: boolean;
+  missing?: boolean;
+}) {
+  const { supabase, needsCleaning, damaged, missing } = params;
+
+  if (needsCleaning) {
+    await requireStaffPermission(supabase, "inventory.mark_dirty");
+  }
+
+  if (damaged) {
+    await requireStaffPermission(supabase, "inventory.mark_damaged");
+  }
+
+  if (missing) {
+    await requireStaffPermission(supabase, "inventory.mark_missing");
   }
 }
 
@@ -271,6 +294,13 @@ async function syncChecklistInventoryWorkflow({
   const needsCleaning = Boolean((checklistItem as any).needs_cleaning);
   const damaged = Boolean((checklistItem as any).damaged);
   const missing = Boolean((checklistItem as any).missing);
+
+  await requireChecklistMarkPermissions({
+    supabase,
+    needsCleaning,
+    damaged,
+    missing,
+  });
 
   if (damaged) {
     const damageNotes = notes
@@ -420,6 +450,7 @@ async function syncChecklistInventoryWorkflow({
 
 export async function updateDriverStopStatusAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const bookingId = getString(formData, "bookingId");
@@ -434,32 +465,30 @@ export async function updateDriverStopStatusAction(formData: FormData) {
     throw new Error("Missing status.");
   }
 
-  if (status === "completed") {
+  const isElevatedRouteEditor = access.can("routes.edit");
+
+  if (isElevatedRouteEditor && status === "completed") {
     await validateStopCanBeCompleted(stopId);
   }
 
-  const now = new Date().toISOString();
+  if (isElevatedRouteEditor) {
+    const adminResult = await supabase.rpc("admin_update_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  const updateData: Record<string, any> = {
-    status,
-    updated_at: now,
-  };
+    if (adminResult.error) {
+      throw new Error(adminResult.error.message);
+    }
+  } else {
+    const rpcResult = await supabase.rpc("update_my_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  if (status === "arrived") {
-    updateData.arrived_at = now;
-  }
-
-  if (["installed", "picked_up", "completed"].includes(status)) {
-    updateData.completed_at = now;
-  }
-
-  const { error } = await supabase
-    .from("route_stops")
-    .update(updateData)
-    .eq("id", stopId);
-
-  if (error) {
-    throw new Error(error.message);
+    if (rpcResult.error) {
+      throw new Error(rpcResult.error.message);
+    }
   }
 
   const stop = await getRouteStop(stopId);
@@ -528,6 +557,7 @@ export async function prepareDriverHandoverAction(formData: FormData) {
 
 export async function markDriverStopArrivedAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const bookingId = getString(formData, "bookingId");
@@ -537,19 +567,26 @@ export async function markDriverStopArrivedAction(formData: FormData) {
     throw new Error("Missing route stop id.");
   }
 
-  const now = new Date().toISOString();
+  const isElevatedRouteEditor = access.can("routes.edit");
 
-  const { error } = await supabase
-    .from("route_stops")
-    .update({
-      status: "arrived",
-      arrived_at: now,
-      updated_at: now,
-    })
-    .eq("id", stopId);
+  if (isElevatedRouteEditor) {
+    const adminResult = await supabase.rpc("admin_update_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: "arrived",
+    });
 
-  if (error) {
-    throw new Error(error.message);
+    if (adminResult.error) {
+      throw new Error(adminResult.error.message);
+    }
+  } else {
+    const rpcResult = await supabase.rpc("update_my_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: "arrived",
+    });
+
+    if (rpcResult.error) {
+      throw new Error(rpcResult.error.message);
+    }
   }
 
   const stop = await getRouteStop(stopId);
@@ -594,6 +631,18 @@ export async function quickToggleDriverStopChecklistItemAction(formData: FormDat
     throw new Error("Invalid checklist field.");
   }
 
+  if (field === "needs_cleaning" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_dirty");
+  }
+
+  if (field === "damaged" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_damaged");
+  }
+
+  if (field === "missing" && value) {
+    await requireStaffPermission(supabase, "inventory.mark_missing");
+  }
+
   const now = new Date().toISOString();
 
   const updateData: Record<string, any> = {
@@ -633,6 +682,7 @@ export async function quickToggleDriverStopChecklistItemAction(formData: FormDat
 
 export async function uploadDriverStopPhotoAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const bookingId = getString(formData, "bookingId");
@@ -736,20 +786,49 @@ export async function uploadDriverStopPhotoAction(formData: FormData) {
 
   if (routeStopId && ["delivery_setup", "pickup"].includes(photoType) && stop) {
     const nextStatus = proofStatusForStopType(stop.stop_type);
+    const isElevatedRouteEditor = access.can("routes.edit");
 
-    const { error: proofError } = await supabase
-      .from("route_stops")
-      .update({
-        proof_photo_uploaded: true,
-        proof_photo_required: true,
-        status: nextStatus,
-        completed_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", routeStopId);
+    if (isElevatedRouteEditor) {
+      const { error: proofError } = await supabase
+        .from("route_stops")
+        .update({
+          proof_photo_uploaded: true,
+          proof_photo_required: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", routeStopId);
 
-    if (proofError) {
-      throw new Error(proofError.message);
+      if (proofError) {
+        throw new Error(proofError.message);
+      }
+
+      const adminResult = await supabase.rpc("admin_update_route_stop_status", {
+        p_stop_id: routeStopId,
+        p_status: nextStatus,
+      });
+
+      if (adminResult.error) {
+        throw new Error(adminResult.error.message);
+      }
+    } else {
+      const proofFlagResult = await supabase.rpc("update_my_route_stop_proof_uploaded", {
+        p_stop_id: routeStopId,
+        p_uploaded: true,
+        p_booking_id: bookingId,
+      });
+
+      if (proofFlagResult.error) {
+        throw new Error(proofFlagResult.error.message);
+      }
+
+      const rpcResult = await supabase.rpc("update_my_route_stop_status", {
+        p_stop_id: routeStopId,
+        p_status: nextStatus,
+      });
+
+      if (rpcResult.error) {
+        throw new Error(rpcResult.error.message);
+      }
     }
   }
 
@@ -769,26 +848,25 @@ export async function markDriverStopPaymentCollectedAction(formData: FormData) {
   const date = getString(formData, "date");
   const amount = getNumber(formData, "amount", 0);
   const method = getString(formData, "method") || "cash";
-  const collectedBy = getNullableString(formData, "collectedBy");
 
   if (!stopId) {
     throw new Error("Missing route stop id.");
   }
 
-  const { error } = await supabase
-    .from("route_stops")
-    .update({
-      payment_collected: true,
-      payment_collected_amount: amount,
-      payment_collected_method: method,
-      payment_collected_by: collectedBy,
-      payment_collected_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", stopId);
+  if (amount < 0) {
+    await requireStaffPermission(supabase, "payments.refund");
+  } else {
+    await requireStaffPermission(supabase, "payments.create");
+  }
 
-  if (error) {
-    throw new Error(error.message);
+  const rpcResult = await supabase.rpc("mark_my_route_stop_payment_collected", {
+    p_stop_id: stopId,
+    p_amount: amount,
+    p_method: method,
+  });
+
+  if (rpcResult.error) {
+    throw new Error(rpcResult.error.message);
   }
 
   const stop = await getRouteStop(stopId);
@@ -803,6 +881,7 @@ export async function markDriverStopPaymentCollectedAction(formData: FormData) {
 
 export async function saveDriverStopNotesAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const bookingId = getString(formData, "bookingId");
@@ -813,16 +892,27 @@ export async function saveDriverStopNotesAction(formData: FormData) {
     throw new Error("Missing route stop id.");
   }
 
-  const { error } = await supabase
-    .from("route_stops")
-    .update({
-      driver_notes: driverNotes,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", stopId);
+  if (access.can("routes.edit")) {
+    const { error } = await supabase
+      .from("route_stops")
+      .update({
+        driver_notes: driverNotes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", stopId);
 
-  if (error) {
-    throw new Error(error.message);
+    if (error) {
+      throw new Error(error.message);
+    }
+  } else {
+    const rpcResult = await supabase.rpc("update_my_route_stop_notes", {
+      p_stop_id: stopId,
+      p_driver_notes: driverNotes,
+    });
+
+    if (rpcResult.error) {
+      throw new Error(rpcResult.error.message);
+    }
   }
 
   const stop = await getRouteStop(stopId);
@@ -837,6 +927,7 @@ export async function saveDriverStopNotesAction(formData: FormData) {
 
 export async function completeCurrentAndGoNextDriverStopAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const currentStopId = getString(formData, "currentStopId");
   const nextStopId = getString(formData, "nextStopId");
@@ -848,35 +939,50 @@ export async function completeCurrentAndGoNextDriverStopAction(formData: FormDat
   await validateStopCanBeCompleted(currentStopId);
 
   const currentStop = await getRouteStop(currentStopId);
-  const now = new Date().toISOString();
+  const isElevatedRouteEditor = access.can("routes.edit");
 
-  const { error: currentError } = await supabase
-    .from("route_stops")
-    .update({
-      status: "completed",
-      completed_at: now,
-      updated_at: now,
-    })
-    .eq("id", currentStopId);
+  if (isElevatedRouteEditor) {
+    const currentAdminResult = await supabase.rpc("admin_update_route_stop_status", {
+      p_stop_id: currentStopId,
+      p_status: "completed",
+    });
 
-  if (currentError) {
-    throw new Error(currentError.message);
+    if (currentAdminResult.error) {
+      throw new Error(currentAdminResult.error.message);
+    }
+  } else {
+    const currentRpcResult = await supabase.rpc("update_my_route_stop_status", {
+      p_stop_id: currentStopId,
+      p_status: "completed",
+    });
+
+    if (currentRpcResult.error) {
+      throw new Error(currentRpcResult.error.message);
+    }
   }
 
   if (nextStopId) {
     const nextStop = await getRouteStop(nextStopId);
 
     if (!isBreakStop(nextStop)) {
-      const { error: nextError } = await supabase
-        .from("route_stops")
-        .update({
-          status: "on_the_way",
-          updated_at: now,
-        })
-        .eq("id", nextStopId);
+      if (isElevatedRouteEditor) {
+        const nextAdminResult = await supabase.rpc("admin_update_route_stop_status", {
+          p_stop_id: nextStopId,
+          p_status: "on_the_way",
+        });
 
-      if (nextError) {
-        throw new Error(nextError.message);
+        if (nextAdminResult.error) {
+          throw new Error(nextAdminResult.error.message);
+        }
+      } else {
+        const nextRpcResult = await supabase.rpc("update_my_route_stop_status", {
+          p_stop_id: nextStopId,
+          p_status: "on_the_way",
+        });
+
+        if (nextRpcResult.error) {
+          throw new Error(nextRpcResult.error.message);
+        }
       }
     }
 

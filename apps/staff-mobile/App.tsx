@@ -16,7 +16,9 @@ import { AdminShell } from "./src/admin/AdminShell";
 
 import { LoginScreen } from "./src/auth/LoginScreen";
 import { DriverLocationTracker } from "./src/features/location/DriverLocationTracker";
+import { getDriverInternalUnreadCount } from "./src/features/messenger/driverMessenger";
 import { HomeScreen } from "./src/screens/HomeScreen";
+import { DriverMessengerScreen } from "./src/screens/DriverMessengerScreen";
 import { MoreScreen } from "./src/screens/MoreScreen";
 import { ShiftScreen } from "./src/screens/ShiftScreen";
 import { SupportChatScreen } from "./src/screens/SupportChatScreen";
@@ -94,7 +96,14 @@ function AppShell() {
   return (
     <View style={styles.shell}>
       <View style={styles.screenArea}>
-        {tab === "route" ? (
+        {messengerOpen ? (
+          <DriverMessengerScreen
+            onClose={() => {
+              setMessengerOpen(false);
+              void loadUnreadCount();
+            }}
+          />
+        ) : tab === "route" ? (
           <HomeScreen
             onImmersiveChange={
               setImmersive
@@ -110,7 +119,12 @@ function AppShell() {
             onMessagesRead={clearChatUnread}
           />
         ) : (
-          <MoreScreen />
+          <MoreScreen
+            unreadCount={unreadCount}
+            onOpenMessenger={() =>
+              setMessengerOpen(true)
+            }
+          />
         )}
       </View>
 
@@ -245,6 +259,20 @@ function AppShell() {
               >
                 More
               </Text>
+
+              {unreadCount > 0 ? (
+                <View
+                  style={styles.unreadBadge}
+                >
+                  <Text
+                    style={styles.unreadBadgeText}
+                  >
+                    {unreadCount > 99
+                      ? "99+"
+                      : String(unreadCount)}
+                  </Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
         </SafeAreaView>
@@ -598,6 +626,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     minHeight: 48,
+    position: "relative",
   },
 
   chatBadge: {
@@ -679,6 +708,25 @@ const styles = StyleSheet.create({
 
   tabTextActive: {
     color: "#ffffff",
+  },
+
+  unreadBadge: {
+    position: "absolute",
+    top: 6,
+    right: 10,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    backgroundColor: "#c43f2f",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  unreadBadgeText: {
+    color: "#ffffff",
+    fontSize: 10,
+    fontWeight: "900",
   },
 
   pressed: {

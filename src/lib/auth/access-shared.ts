@@ -197,12 +197,62 @@ export function isStaffRole(role: RoleKey | null) {
   return !!role && role !== "customer";
 }
 
+export function hasStaffPermission(
+  access: {
+    user: any;
+    role: RoleKey | null;
+    isActive: boolean;
+    can: (permission: AppPermission) => boolean;
+  },
+  permission: AppPermission
+) {
+  return (
+    !!access.user &&
+    access.isActive &&
+    isStaffRole(access.role) &&
+    access.can(permission)
+  );
+}
+
+export function resolveGrantedPermissionsForAccess(params: {
+  role: RoleKey | null;
+  additionalRoles?: RoleKey[];
+  grantedPermissions?: AppPermission[];
+  deniedPermissions?: AppPermission[];
+  customRolePermissions?: Record<string, AppPermission[]>;
+}) {
+  const permissions = new Set<AppPermission>(
+    getBasePermissionsForRoleKey(
+      params.role,
+      params.customRolePermissions || {}
+    )
+  );
+
+  (params.additionalRoles || []).forEach((additionalRole) => {
+    getBasePermissionsForRoleKey(
+      additionalRole,
+      params.customRolePermissions || {}
+    ).forEach((permission) => {
+      permissions.add(permission);
+    });
+  });
+
+  (params.grantedPermissions || []).forEach((permission) => permissions.add(permission));
+  (params.deniedPermissions || []).forEach((permission) => permissions.delete(permission));
+
+  return Array.from(permissions);
+}
+
 export function getBasePermissionsForRoleKey(
   roleKey: RoleKey | null,
   customRolePermissions: Record<string, AppPermission[]> = {}
 ) {
   if (!roleKey) {
     return [];
+  }
+
+  if (customRolePermissions[roleKey]) {
+    return customRolePermissions[roleKey] || [];
   }
 
   if (isRole(roleKey)) {
@@ -228,6 +278,23 @@ export function defaultInterfaceForRole(role: RoleKey | null): InterfaceKey {
   return "admin";
 }
 
+export function getAdminLandingPath(
+  role: RoleKey | null,
+  can: (permission: AppPermission) => boolean,
+) {
+  if (can("dashboard.view")) return "/admin";
+  if (role === "warehouse" && can("inventory.view")) return "/admin/inventory";
+  if (role === "content_manager" && can("catalog.view")) return "/admin/catalog";
+  if (can("bookings.view")) return "/admin/bookings";
+  if (can("routes.view")) return "/admin/routes";
+  if (can("catalog.view")) return "/admin/catalog";
+  if (can("inventory.view")) return "/admin/inventory";
+  if (can("payments.view")) return "/admin/reports";
+  if (can("staff.view")) return "/admin/staff";
+  if (can("settings.view")) return "/admin/settings";
+  return "/unauthorized";
+}
+
 export function getAvailableInterfacesForAccess(params: {
   role: RoleKey | null;
   additionalRoles?: RoleKey[];
@@ -242,7 +309,17 @@ export function getAvailableInterfacesForAccess(params: {
       return;
     }
 
-    if (isStaffRole(roleKey)) {
+    if (isSystemRole(roleKey)) {
+      if (roleKey === "driver") {
+        interfaces.add("driver");
+        return;
+      }
+
+      if (roleKey === "customer") {
+        interfaces.add("customer");
+        return;
+      }
+
       interfaces.add("admin");
     }
 
@@ -263,8 +340,6 @@ export function getAvailableInterfacesForAccess(params: {
   if (params.role === "customer" || params.grantedPermissions.includes("preview.customer")) {
     interfaces.add("customer");
   }
-
-  interfaces.add(params.defaultInterface);
 
   return Array.from(interfaces);
 }

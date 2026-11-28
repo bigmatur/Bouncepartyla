@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getBookingMarkerColor, getBookingMarkerLabel } from "@/lib/booking/marker-color";
 import { updateBookingMarkerColorAction } from "@/app/admin/bookings/marker-color-actions";
 import { formatTime, type TimeFormat } from "@/lib/date-time-format";
@@ -1440,9 +1441,10 @@ export default async function AdminCalendarPage(props: PageProps) {
   const navLabels = getNavigationLabel(view);
 
   const { supabase } = await requireAdminPermission("bookings.view");
+  const privilegedSupabase = createServiceClient();
 
   const [bookingsResult, settingsResult] = await Promise.all([
-    supabase
+    privilegedSupabase
       .from("bookings")
       .select(
         `

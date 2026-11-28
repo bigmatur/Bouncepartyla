@@ -1,7 +1,7 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { requireAdminPermission } from "@/lib/auth/require-admin";
 import { cleanupExpiredCustomerCheckoutHoldsBestEffort } from "@/lib/booking/inventory-integrity";
 import {
   checkBookingItemAvailabilityCore,
@@ -11,7 +11,8 @@ import {
 export async function checkBookingItemAvailabilityAction(
   formData: FormData,
 ) {
-  const supabase = await createClient();
+  await requireAdminPermission("bookings.create");
+  const supabase = createServiceClient();
 
   // Safety net only. If cleanup fails, availability still continues.
   await cleanupExpiredCustomerCheckoutHoldsBestEffort(
@@ -122,7 +123,8 @@ export async function checkPublicBookingItemAvailabilityAction(
 export async function getAdminInventorySnapshotAction(
   formData: FormData,
 ) {
-  const supabase = await createClient();
+  await requireAdminPermission("bookings.create");
+  const supabase = createServiceClient();
 
   return getAdminInventorySnapshotCore(
     supabase,

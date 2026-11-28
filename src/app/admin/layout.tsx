@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 
 import AdminShell from "@/components/admin/AdminShell";
-import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
+import { getUnifiedAccess } from "@/lib/auth/access";
 import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +28,7 @@ export default async function AdminLayout({
     redirect("/login");
   }
 
-  if (!access.isActive || !isStaffRole(access.role)) {
+  if (!access.isActive || !access.availableInterfaces.includes("admin")) {
     redirect("/unauthorized");
   }
 

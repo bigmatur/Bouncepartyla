@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { requireAdminPermission } from "@/lib/auth/require-admin";
 import { resolveIntegrationConnection } from "@/lib/integrations/connections";
 import { getProductUnitPrice } from "@/lib/booking/product-pricing";
+import { createServiceClient } from "@/lib/supabase/service";
 import NewBookingWizard from "./components/NewBookingWizard";
 
 type PageProps = {
@@ -84,7 +85,8 @@ function isMissingFunctionError(error: any, functionName?: string) {
 export default async function NewBookingPage(props: PageProps) {
   const searchParams = props.searchParams ? await props.searchParams : {};
   const initialErrorMessage = resolveWizardErrorMessage(searchParams.error);
-  const { supabase } = await requireAdminPermission("bookings.create");
+  await requireAdminPermission("bookings.create");
+  const privilegedSupabase = createServiceClient();
 
   const [
     customersResult,
@@ -100,26 +102,26 @@ export default async function NewBookingPage(props: PageProps) {
     discountSecurityResult,
     contractSettingsResult,
   ] = await Promise.all([
-    supabase
+    privilegedSupabase
       .from("customers")
       .select("id, full_name, phone, email")
       .order("created_at", { ascending: false })
       .limit(200),
 
-    supabase
+    privilegedSupabase
       .from("products")
       .select("*")
       .neq("active", false)
       .order("sort_order", { ascending: true })
       .order("name", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("categories")
       .select("id, name, active, sort_order")
       .order("sort_order", { ascending: true })
       .order("name", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("product_modifier_groups")
       .select(
         `
@@ -147,30 +149,30 @@ export default async function NewBookingPage(props: PageProps) {
       .neq("active", false)
       .order("sort_order", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("modifier_group_options")
       .select("*")
       .neq("active", false)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("system_settings")
       .select("time_format")
       .limit(1)
       .maybeSingle(),
 
-    supabase
+    privilegedSupabase
       .from("warehouse_working_hours")
       .select("day_of_week, is_open, open_time, close_time, sort_order")
       .order("sort_order", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("warehouse_working_hour_exceptions")
       .select("exception_date, is_open, open_time, close_time")
       .order("exception_date", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("payment_method_settings")
       .select(
         "method, display_name, is_enabled, integration_enabled, integration_type, account_label, account_value, icon_url, sort_order"
@@ -178,7 +180,7 @@ export default async function NewBookingPage(props: PageProps) {
       .eq("is_enabled", true)
       .order("sort_order", { ascending: true }),
 
-    supabase
+    privilegedSupabase
       .from("payment_pos_settings")
       .select(
         "tips_enabled, allow_custom_tip, tip_mode, default_tip_percent, default_tip_amount, tip_percent_options, tip_amount_options"
@@ -188,11 +190,11 @@ export default async function NewBookingPage(props: PageProps) {
 
     // security-definer RPC: the raw table only allows super_admin SELECT,
     // which would hide the password requirement from other staff roles.
-    supabase
+    privilegedSupabase
       .rpc("get_discount_security_settings")
       .maybeSingle(),
 
-    supabase
+    privilegedSupabase
       .from("booking_contract_settings")
       .select(
         "template_html, require_contract_before_payment, require_typed_signature, signature_label"

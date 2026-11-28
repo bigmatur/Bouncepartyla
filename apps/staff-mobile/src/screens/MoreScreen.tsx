@@ -21,7 +21,17 @@ function staffPrivacyUrl() {
   return `${base}/staff/privacy`;
 }
 
-export function MoreScreen() {
+type MoreScreenProps = {
+  onOpenMessenger?: () => void;
+  unreadCount?: number;
+};
+
+export function MoreScreen({
+  onOpenMessenger,
+  unreadCount = 0,
+}: MoreScreenProps = {}) {
+  const safeUnreadCount = Math.max(0, Number(unreadCount) || 0);
+
   return (
     <ScrollView
       style={styles.screen}
@@ -52,6 +62,29 @@ export function MoreScreen() {
           <Text style={styles.noticeButtonText}>
             Staff location privacy notice
           </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => onOpenMessenger?.()}
+          style={({ pressed }) => [
+            styles.noticeButton,
+            styles.messengerButton,
+            pressed ? styles.pressed : null,
+          ]}
+        >
+          <View style={styles.messengerButtonRow}>
+            <Text style={styles.noticeButtonText}>
+              Driver Messenger
+            </Text>
+
+            {safeUnreadCount > 0 ? (
+              <View style={styles.unreadBadge}>
+                <Text style={styles.unreadBadgeText}>
+                  {safeUnreadCount > 99 ? "99+" : String(safeUnreadCount)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
         </Pressable>
       </View>
 
@@ -135,6 +168,33 @@ const styles = StyleSheet.create({
     color: "#23313f",
     fontSize: 13,
     fontWeight: "700",
+  },
+
+  messengerButton: {
+    marginTop: 10,
+  },
+
+  messengerButtonRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+
+  unreadBadge: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 7,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#23313f",
+  },
+
+  unreadBadgeText: {
+    color: "#ffffff",
+    fontSize: 11,
+    fontWeight: "900",
   },
 
   signOutButton: {

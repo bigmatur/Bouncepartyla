@@ -73,10 +73,11 @@ function TabLink({
 }
 
 export default async function AdminAccessPage(props: {
-  searchParams?: Promise<{ tab?: string }>;
+  searchParams?: Promise<{ tab?: string; error?: string }>;
 }) {
   const searchParams = props.searchParams ? await props.searchParams : {};
   const activeTab = parseTab(searchParams.tab);
+  const actionError = typeof searchParams.error === "string" ? searchParams.error.trim() : "";
   const supabase = await createClient();
   const access = await getUnifiedAccess(supabase);
 
@@ -143,6 +144,12 @@ export default async function AdminAccessPage(props: {
           <TabLink href="/admin/access?tab=matrix" label="Permission Matrix" active={activeTab === "matrix"} />
           <TabLink href="/admin/access?tab=audit" label="Audit Log" active={activeTab === "audit"} />
         </div>
+
+        {actionError ? (
+          <div className="mt-5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {actionError}
+          </div>
+        ) : null}
       </Surface>
 
       {activeTab === "roles" && (

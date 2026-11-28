@@ -3,6 +3,8 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { requireStaffPermission } from "@/lib/auth/permission-guards";
 import { createStripeCheckoutSession } from "@/lib/payments/stripe";
 import { processNotificationQueueBestEffort } from "@/lib/notifications/engine";
 import { verifyBookingDiscountPassword } from "@/lib/booking/discount-password";
@@ -146,7 +148,9 @@ async function bookingNeedsApprovalReset(params: {
   supabase: any;
   bookingId: string;
 }) {
-  const result = await params.supabase
+  const trustedSupabase = createServiceClient();
+
+  const result = await trustedSupabase
     .from("bookings")
     .select("booking_source, status, payment_status, amount_paid")
     .eq("id", params.bookingId)
@@ -264,7 +268,7 @@ async function queueContractResignIfNeeded(params: {
     return false;
   }
 
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const latestContractResult = await supabase
     .from("contracts")
@@ -1230,6 +1234,7 @@ async function insertBookingModifiersWithFallback(params: {
 
 export async function updateBookingDiscountAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "payments.edit");
 
   const bookingId = getString(formData, "bookingId");
   const discountAmount = getNumber(formData, "discountAmount", 0);
@@ -1249,6 +1254,7 @@ export async function updateBookingDiscountAction(formData: FormData) {
 
 export async function addPaymentAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "payments.create");
 
   const bookingId = getString(formData, "bookingId");
   const amountRaw = getString(formData, "amount");
@@ -1288,6 +1294,8 @@ export async function addPaymentAction(formData: FormData) {
 
 export async function resendUpdatedContractManualAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "contracts.send");
+  const trustedSupabase = createServiceClient();
 
   const bookingId = getString(formData, "bookingId");
 
@@ -1295,7 +1303,7 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
     throw new Error("Booking ID is required.");
   }
 
-  const latestContractResult = await supabase
+  const latestContractResult = await trustedSupabase
     .from("contracts")
     .select(
       "id, status, signer_name, signer_email, provider, template_version, rendered_html"
@@ -1322,7 +1330,7 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
   const now = new Date().toISOString();
 
   if (String(latestContract.status || "").toLowerCase() === "sent") {
-    const resendResult = await supabase
+    const resendResult = await trustedSupabase
       .from("contracts")
       .update({
         sent_at: now,
@@ -1333,7 +1341,7 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
       throw new Error(resendResult.error.message);
     }
   } else {
-    let { error: contractInsertError } = await supabase.from("contracts").insert({
+    let { error: contractInsertError } = await trustedSupabase.from("contracts").insert({
       booking_id: bookingId,
       status: "sent",
       signer_name: latestContract.signer_name || null,
@@ -1347,7 +1355,7 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
     });
 
     if (contractInsertError && isContractsAuditColumnError(contractInsertError)) {
-      const fallbackResult = await supabase.from("contracts").insert({
+      const fallbackResult = await trustedSupabase.from("contracts").insert({
         booking_id: bookingId,
         status: "sent",
         signer_name: latestContract.signer_name || null,
@@ -1364,7 +1372,7 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
     }
   }
 
-  const bookingUpdateResult = await supabase
+  const bookingUpdateResult = await trustedSupabase
     .from("bookings")
     .update({
       contract_status: "sent",
@@ -1386,12 +1394,18 @@ export async function resendUpdatedContractManualAction(formData: FormData) {
 
 export async function updateBookingItemsAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "bookings.edit");
+  const trustedSupabase = createServiceClient();
 
   const bookingId = getString(formData, "bookingId");
   const editedBy = getString(formData, "editedBy") || "admin_cashier";
   const hasMaterialChanges = ["1", "true", "on"].includes(
     getString(formData, "hasMaterialChanges").toLowerCase()
   );
+
+  if (hasMaterialChanges) {
+    await requireStaffPermission(supabase, "contracts.edit");
+  }
 
   if (!bookingId) {
     throw new Error("Booking ID is required.");
@@ -1469,7 +1483,7 @@ export async function updateBookingItemsAction(formData: FormData) {
     })),
   });
 
-  const { data: booking, error: bookingError } = await supabase
+  const { data: booking, error: bookingError } = await trustedSupabase
     .from("bookings")
     .select(
       "id, event_date, discount_amount, delivery_fee, tax_rate, deposit_amount, internal_notes"
@@ -1745,6 +1759,7 @@ export async function updateBookingItemsAction(formData: FormData) {
   const { error: routeStopSyncError } = await supabase
     .from("route_stops")
     .update({
+      stop_date: eventDate || null,
       address: setupAddress || null,
       city: setupCity || null,
       state: setupState || null,
@@ -1844,6 +1859,7 @@ export async function updateBookingItemsAction(formData: FormData) {
 
 export async function updateBookingScheduleQuickAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "bookings.edit");
 
   const bookingId = getString(formData, "bookingId");
   const originalEventDate = getString(formData, "originalEventDate");
@@ -1851,6 +1867,8 @@ export async function updateBookingScheduleQuickAction(formData: FormData) {
   const eventStartTime = normalizeTimeValue(getString(formData, "eventStartTime"));
   const eventEndTime = normalizeTimeValue(getString(formData, "eventEndTime"));
   const editedBy = "admin_cashier";
+
+  await requireStaffPermission(supabase, "contracts.edit");
 
   if (!bookingId) {
     throw new Error("Booking ID is required.");
@@ -1878,6 +1896,19 @@ export async function updateBookingScheduleQuickAction(formData: FormData) {
 
   if (updateResult.error) {
     throw new Error(updateResult.error.message);
+  }
+
+  const { error: routeStopDateSyncError } = await supabase
+    .from("route_stops")
+    .update({
+      stop_date: eventDate,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("booking_id", bookingId)
+    .in("stop_type", ["delivery", "pickup"]);
+
+  if (routeStopDateSyncError && !isMissingTableError(routeStopDateSyncError)) {
+    throw new Error(routeStopDateSyncError.message);
   }
 
   if (shouldResetApproval) {
@@ -1913,6 +1944,8 @@ export async function updateBookingScheduleQuickAction(formData: FormData) {
 
 export async function updateBookingCustomerAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "customers.edit");
+  await requireStaffPermission(supabase, "customers.view_contact_data");
 
   const bookingId = getString(formData, "bookingId");
   const selectedCustomerId = getString(formData, "selectedCustomerId");
@@ -2068,6 +2101,7 @@ export async function updateBookingCustomerAction(formData: FormData) {
 
 export async function updateBookingPrivateNotesAction(formData: FormData) {
   const supabase = await createClient();
+  await requireStaffPermission(supabase, "bookings.view_internal_notes");
 
   const bookingId = getString(formData, "bookingId");
   const driverNotesRaw = getString(formData, "driverNotes");
