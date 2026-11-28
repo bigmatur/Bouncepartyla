@@ -1,4 +1,4 @@
-import { createClient } from "@/lib/supabase/server";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { processReturnAction } from "./actions";
 
 function prettyStatus(status: string | null | undefined) {
@@ -111,7 +111,7 @@ function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
 }
 
 export default async function InventoryReturnsPage() {
-  const supabase = await createClient();
+  const { supabase } = await requireAdminDataPermission("inventory.view");
 
   const [reservationsResult, locationsResult, returnedMovementsResult] =
     await Promise.all([

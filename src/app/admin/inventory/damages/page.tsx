@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { randomUUID } from "crypto";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { createDamageReportAction, updateDamageStatusAction } from "./actions";
 
 function money(value: number | string | null | undefined) {
@@ -63,7 +63,7 @@ type PageProps = { searchParams?: Promise<{ status?: string }> };
 export default async function DamageReportsPage({ searchParams }: PageProps) {
   const resolvedSearchParams = searchParams ? await searchParams : {};
   const selectedStatus = resolvedSearchParams?.status || "open";
-  const supabase = await createClient();
+  const { supabase } = await requireAdminDataPermission("inventory.view");
 
   let reportsQuery = supabase
     .from("damage_reports")

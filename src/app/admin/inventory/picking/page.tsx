@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 import { formatTime as formatSystemTime, type TimeFormat } from "@/lib/date-time-format";
 import {
@@ -571,7 +571,7 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
   const rangeFrom = toIsoDate(range.start);
   const rangeTo = toIsoDate(range.end);
   const days = calendarDays(selectedDate, view);
-  const { supabase } = await requireAdminPermission("inventory.view");
+  const { supabase } = await requireAdminDataPermission("inventory.view");
 
   const [routeStopsResult, settingsResult] = await Promise.all([
     supabase

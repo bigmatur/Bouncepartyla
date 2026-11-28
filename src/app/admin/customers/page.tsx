@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 
 type PageProps = {
   searchParams?: Promise<{
@@ -89,7 +89,7 @@ export default async function CustomersPage(props: PageProps) {
   const searchParams = props.searchParams ? await props.searchParams : {};
   const query = (searchParams.q || "").trim();
 
-  const { supabase } = await requireAdminPermission("customers.view");
+  const { supabase } = await requireAdminDataPermission("customers.view");
 
   let customersQuery = supabase
     .from("customers")

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import RegionalSettingsForm from "./components/RegionalSettingsForm";
 import PaymentPosSettingsForm from "./components/PaymentPosSettingsForm";
 import ContractTemplateEditorForm from "./components/ContractTemplateEditorForm";
@@ -227,7 +227,7 @@ export default async function AdminSettingsPage(props: {
   const savedSection = String(searchParams.saved || "").trim().toLowerCase();
   const errorCode = String(searchParams.error || "").trim().toLowerCase();
 
-  const { supabase } = await requireAdminPermission("settings.view");
+  const { supabase } = await requireAdminDataPermission("settings.view");
 
   const [
     settingsResult,

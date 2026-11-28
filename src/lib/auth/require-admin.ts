@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 
 import { getUnifiedAccess, isStaffRole, type AppPermission } from "@/lib/auth/access";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 
 export async function requireAdminUser() {
   const supabase = await createClient();
@@ -38,6 +39,28 @@ export async function requireAdminPermission(permission: AppPermission) {
   }
 
   return context;
+}
+
+/**
+ * Authorize with the caller's session first, then return a server-only data
+ * client for admin pages that need columns intentionally hidden from the
+ * shared `authenticated` database role.
+ */
+export async function requireAdminDataPermission(permission: AppPermission) {
+  const context = await requireAdminPermission(permission);
+
+  if (context.access.role !== "super_admin" && context.access.role !== "admin") {
+    return {
+      ...context,
+      sessionSupabase: context.supabase,
+    };
+  }
+
+  return {
+    ...context,
+    sessionSupabase: context.supabase,
+    supabase: createServiceClient(),
+  };
 }
 
 export async function requireAdminPreviewUser() {

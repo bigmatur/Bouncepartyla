@@ -1,4 +1,4 @@
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 
 type PageProps = {
   searchParams?: Promise<{
@@ -157,7 +157,7 @@ export default async function AdminPhotosPage({ searchParams }: PageProps) {
   const selectedDate = String(resolvedSearchParams?.date || dateDaysAgo(14));
   const searchQuery = String(resolvedSearchParams?.q || "").trim();
 
-  const { supabase } = await requireAdminPermission("bookings.view");
+  const { supabase } = await requireAdminDataPermission("bookings.view");
 
   let photosRequest = supabase
     .from("booking_photos")

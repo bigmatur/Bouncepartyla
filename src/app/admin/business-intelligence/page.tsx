@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { loadBusinessMarketing, loadBusinessOverview } from "@/lib/analytics/business/loader";
 
 type PageProps = {
@@ -355,7 +355,7 @@ function DriverRows({
 export default async function BusinessIntelligencePage({
   searchParams,
 }: PageProps) {
-  const { supabase } = await requireAdminPermission("dashboard.view");
+  const { supabase } = await requireAdminDataPermission("dashboard.view");
 
   const period = resolveRange(searchParams);
   const selectedTab = String(searchParams?.tab || "overview") as BiTabKey;
