@@ -198,9 +198,40 @@ function parseStaffMeta(notes: string | null | undefined) {
   };
 }
 
-export default async function AdminStaffPage() {
+type StaffPageProps = {
+  searchParams?: Promise<{ saved?: string; error?: string }>;
+};
+
+const staffMessages: Record<string, { tone: "success" | "error"; text: string }> = {
+  created: { tone: "success", text: "Staff member added successfully." },
+  updated: { tone: "success", text: "Staff profile saved successfully." },
+  "duplicate-name": {
+    tone: "error",
+    text: "A staff member with this full name already exists. Open that employee's card above and use Save profile instead of Add staff member.",
+  },
+  "access-denied": {
+    tone: "error",
+    text: "You do not have permission to change staff profiles.",
+  },
+  "not-found": {
+    tone: "error",
+    text: "This staff profile no longer exists. Reload the page and try again.",
+  },
+  "save-failed": {
+    tone: "error",
+    text: "The staff profile could not be saved. Please try again or contact an administrator.",
+  },
+};
+
+export default async function AdminStaffPage({ searchParams }: StaffPageProps) {
   const { supabase } = await requireAdminPermission("staff.view");
   const access = await getCurrentStaffAccess(supabase);
+  const params = searchParams ? await searchParams : {};
+  const message = params.error
+    ? staffMessages[params.error]
+    : params.saved
+      ? staffMessages[params.saved]
+      : null;
 
   if (!access.can("settings")) {
     return (
@@ -239,6 +270,18 @@ export default async function AdminStaffPage() {
 
     return (
       <div className="space-y-4 pb-28 sm:space-y-6 sm:pb-0">
+        {message ? (
+          <div
+            role={message.tone === "error" ? "alert" : "status"}
+            className={`rounded-2xl border px-4 py-3 text-sm font-medium ${
+              message.tone === "error"
+                ? "border-red-200 bg-red-50 text-red-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            {message.text}
+          </div>
+        ) : null}
         <section className="rounded-[22px] border border-black/5 bg-white p-4 shadow-[0_10px_35px_rgba(0,0,0,0.035)] sm:rounded-[30px] sm:p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
             <div>

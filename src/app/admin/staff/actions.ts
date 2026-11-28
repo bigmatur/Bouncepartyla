@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -159,75 +160,108 @@ function getDefaultInterface(role: string, explicitValue: string) {
   return ROLE_DEFAULT_INTERFACE[role] || "admin";
 }
 
+function getStaffSaveErrorCode(error: unknown) {
+  const value = error as { code?: string; message?: string } | null;
+  const code = String(value?.code || "").toLowerCase();
+  const message = String(value?.message || "").toLowerCase();
+
+  if (
+    code === "23505" ||
+    message.includes("route_drivers_name_key") ||
+    message.includes("duplicate key value")
+  ) {
+    return "duplicate-name";
+  }
+
+  if (message.includes("access denied") || message.includes("missing permission")) {
+    return "access-denied";
+  }
+
+  if (message.includes("staff member not found")) {
+    return "not-found";
+  }
+
+  return "save-failed";
+}
+
 export async function createOrUpdateStaffAction(formData: FormData) {
-  const supabase = await createClient();
-
-  await assertStaffPermission(supabase, "settings");
-
   const driverId = cleanUuid(getNullableString(formData, "driverId"));
-  const name = getString(formData, "name");
-  const phone = getNullableString(formData, "phone");
-  const accountEmail =
-    getNullableString(formData, "accountEmail")?.toLowerCase() || null;
-  const rawAuthUserId = getNullableString(formData, "authUserId");
-  const authUserId = cleanUuid(rawAuthUserId);
-  const color = getString(formData, "color") || "#23313f";
-  const sortOrder = getNumber(formData, "sortOrder", 100);
-  const role = getString(formData, "role") || "driver";
-  const plainNotes = getNullableString(formData, "plainNotes");
-  const defaultInterface = getDefaultInterface(
-    role,
-    getString(formData, "defaultInterface")
-  );
+  let outcome = driverId ? "updated" : "created";
 
-  const grantedPermissions = permissionKeys.filter(
-    (key) => getString(formData, `grant_${key}`) === "on"
-  );
-  const deniedPermissions = permissionKeys.filter(
-    (key) => getString(formData, `deny_${key}`) === "on"
-  );
-  const permissions = deriveLegacyPermissions(grantedPermissions);
+  try {
+    const supabase = await createClient();
 
-  if (!name) {
-    throw new Error("Name is required.");
-  }
+    await assertStaffPermission(supabase, "settings");
 
-  if (rawAuthUserId && !authUserId) {
-    throw new Error("Auth user id must be a valid UUID.");
-  }
-
-  const notes = buildNotes(
-    {
+    const name = getString(formData, "name");
+    const phone = getNullableString(formData, "phone");
+    const accountEmail =
+      getNullableString(formData, "accountEmail")?.toLowerCase() || null;
+    const rawAuthUserId = getNullableString(formData, "authUserId");
+    const authUserId = cleanUuid(rawAuthUserId);
+    const color = getString(formData, "color") || "#23313f";
+    const sortOrder = getNumber(formData, "sortOrder", 100);
+    const role = getString(formData, "role") || "driver";
+    const plainNotes = getNullableString(formData, "plainNotes");
+    const defaultInterface = getDefaultInterface(
       role,
-      permissions,
-      appPermissions: grantedPermissions,
-      deniedPermissions,
-      defaultInterface,
-    },
-    plainNotes
-  );
+      getString(formData, "defaultInterface")
+    );
 
-  const { data, error } = await supabase.rpc("admin_save_staff_member", {
-    p_route_driver_id: driverId,
-    p_name: name,
-    p_phone: phone,
-    p_account_email: accountEmail,
-    p_explicit_auth_user_id: authUserId,
-    p_color: color,
-    p_sort_order: sortOrder,
-    p_notes: notes,
-    p_role: role,
-  });
+    const grantedPermissions = permissionKeys.filter(
+      (key) => getString(formData, `grant_${key}`) === "on"
+    );
+    const deniedPermissions = permissionKeys.filter(
+      (key) => getString(formData, `deny_${key}`) === "on"
+    );
+    const permissions = deriveLegacyPermissions(grantedPermissions);
 
-  if (error) {
-    throw new Error(error.message);
+    if (!name) {
+      throw new Error("Name is required.");
+    }
+
+    if (rawAuthUserId && !authUserId) {
+      throw new Error("Auth user id must be a valid UUID.");
+    }
+
+    const notes = buildNotes(
+      {
+        role,
+        permissions,
+        appPermissions: grantedPermissions,
+        deniedPermissions,
+        defaultInterface,
+      },
+      plainNotes
+    );
+
+    const { data, error } = await supabase.rpc("admin_save_staff_member", {
+      p_route_driver_id: driverId,
+      p_name: name,
+      p_phone: phone,
+      p_account_email: accountEmail,
+      p_explicit_auth_user_id: authUserId,
+      p_color: color,
+      p_sort_order: sortOrder,
+      p_notes: notes,
+      p_role: role,
+    });
+
+    if (error) {
+      throw error;
+    }
+
+    if (!data || typeof data !== "object") {
+      throw new Error("Staff member was not saved correctly.");
+    }
+
+    revalidateStaffPages();
+  } catch (error) {
+    outcome = getStaffSaveErrorCode(error);
+    redirect(`/admin/staff?error=${outcome}`);
   }
 
-  if (!data || typeof data !== "object") {
-    throw new Error("Staff member was not saved correctly.");
-  }
-
-  revalidateStaffPages();
+  redirect(`/admin/staff?saved=${outcome}`);
 }
 
 export async function deactivateStaffAction(formData: FormData) {
