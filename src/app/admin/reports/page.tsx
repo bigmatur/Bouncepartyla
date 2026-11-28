@@ -1,4 +1,4 @@
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import {
   formatSalesTaxDate,
   formatSalesTaxPercent,
@@ -117,7 +117,7 @@ export default async function ReportsPage(props: {
   }>;
 }) {
   const searchParams = props.searchParams ? await props.searchParams : {};
-  const { supabase } = await requireAdminPermission("reports.view");
+  const { supabase } = await requireAdminDataPermission("reports.view");
   const salesTaxRange = resolveSalesTaxRange(searchParams);
   const includeCashInTotal = ["1", "true", "on", "yes"].includes(
     String(searchParams.includeCash || "").toLowerCase(),

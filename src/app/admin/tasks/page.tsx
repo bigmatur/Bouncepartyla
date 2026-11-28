@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import {
   completeTaskAction,
   createTaskAction,
@@ -121,7 +121,7 @@ export default async function TasksPage({ searchParams }: PageProps) {
   const selectedStatus = resolvedSearchParams?.status || "open";
   const selectedType = resolvedSearchParams?.type || "all";
 
-  const { supabase } = await requireAdminPermission("dashboard.view");
+  const { supabase } = await requireAdminDataPermission("dashboard.view");
 
   let tasksQuery = supabase
     .from("tasks")

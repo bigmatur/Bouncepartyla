@@ -5,7 +5,7 @@ import {
   createCrmAttachmentSignedUrls,
   parseCrmAttachments,
   } from "@/lib/communication/attachments";
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { getResolvedCrmGmailConfiguration } from "@/lib/crm/gmail";
 import { getResolvedMetaIntegration } from "@/lib/crm/instagram";
 import { resendUpdatedContractManualAction } from "@/app/admin/bookings/[id]/actions";
@@ -322,7 +322,7 @@ export default async function CrmInboxPage({
   searchParams: SearchParams;
 }) {
   const { supabase } =
-    await requireAdminPermission(
+    await requireAdminDataPermission(
       "customers.view",
     );
 

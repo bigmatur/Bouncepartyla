@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 
 type HandoverStatus =
   | "all"
@@ -192,7 +192,7 @@ export default async function AdminHandoversPage({
     .toLowerCase();
 
   const { supabase } =
-    await requireAdminPermission("routes.view");
+    await requireAdminDataPermission("routes.view");
 
   let request = supabase
     .from("handover_documents")
