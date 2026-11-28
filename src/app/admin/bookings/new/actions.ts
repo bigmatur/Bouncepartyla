@@ -876,7 +876,10 @@ async function ensureCustomer({
   customerPhone: string;
   customerEmail: string;
 }) {
-  const supabase = await createClient();
+  // The caller has already verified bookings.create. Customer rows are kept
+  // behind the server-only boundary so staff do not need direct table access
+  // merely to finish an authorized booking workflow.
+  const supabase = createServiceClient();
 
   const fullName =
     `${customerFirstName} ${customerLastName}`.trim() ||
@@ -3303,11 +3306,13 @@ async function createBookingActionInternal(
       customerEmail,
     });
 
+  const customerSupabase = createServiceClient();
+
   const {
     data: customerRecord,
     error:
       customerRecordError,
-  } = await supabase
+  } = await customerSupabase
     .from("customers")
     .select(
       "full_name, email, phone",

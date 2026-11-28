@@ -595,6 +595,34 @@ test("booking creation reads private contract and receipt settings server-side",
   assert.match(migration, /public\.booking_receipt_design_settings/);
 });
 
+test("authorized booking creation keeps customer writes server-side", () => {
+  const action = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/admin/bookings/new/actions.ts"),
+    "utf8",
+  );
+  const migration = fs.readFileSync(
+    path.resolve(
+      process.cwd(),
+      "supabase/migrations/182_booking_customer_service_write_boundary.sql",
+    ),
+    "utf8",
+  );
+
+  assert.match(
+    action,
+    /async function ensureCustomer[\s\S]*?const supabase = createServiceClient\(\)/,
+  );
+  assert.match(
+    action,
+    /const customerSupabase = createServiceClient\(\)[\s\S]*?customerSupabase[\s\S]*?\.from\("customers"\)/,
+  );
+  assert.match(
+    migration,
+    /grant select, insert, update on table public\.customers to service_role/i,
+  );
+  assert.doesNotMatch(migration, /to authenticated/i);
+});
+
 test("booking creation time validation uses the authorized server boundary", () => {
   const action = fs.readFileSync(
     path.resolve(process.cwd(), "src/app/admin/bookings/new/actions.ts"),
