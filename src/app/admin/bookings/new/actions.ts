@@ -951,7 +951,7 @@ async function validateRequiredModifierGroups({
   items: ParsedBookingItem[];
   modifiers: ParsedModifierItem[];
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const productIds = items.map(
     (item) => item.productId,
@@ -1038,7 +1038,7 @@ async function validateModifierInventory({
     components: any[];
   }>;
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const reservationWindowByProduct = new Map<
     string,
@@ -1272,7 +1272,7 @@ async function insertBookingItems({
   bookingId: string;
   items: ParsedBookingItem[];
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const rows = items.map((item) => ({
     booking_id: bookingId,
@@ -1525,7 +1525,7 @@ async function persistTemporaryBookingInventoryRequirements(params: {
   bookingId: string;
   rows: TemporaryInventoryRequirementRow[];
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const deleteResult = await supabase
     .from("booking_inventory_requirements")
@@ -1602,7 +1602,7 @@ async function acquireTemporaryInventoryHold(params: {
 async function cleanupFailedSendToCustomerBooking(params: {
   bookingId: string;
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const result = await supabase
     .from("bookings")
@@ -1634,7 +1634,7 @@ async function reserveProductComponentsInventory({
     components: any[];
   }>;
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const bookingItemsByProduct = new Map<
     string,
@@ -1872,7 +1872,7 @@ async function insertBookingModifiers({
     product_id: string;
   }>;
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   if (modifiers.length === 0) {
     return;
@@ -2321,7 +2321,7 @@ async function reserveModifierInventory({
     }
   >;
 }) {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
   const optionIds = Array.from(
     new Set(modifiers.map((modifier) => modifier.modifierOptionId).filter(Boolean)),
   );
@@ -2944,7 +2944,7 @@ async function autoCreateRouteStopsForBooking({
 async function createBookingActionInternal(
   formData: FormData,
 ) {
-  const supabase =
+  const sessionSupabase =
     await createClient();
 
   const executionContext =
@@ -2952,7 +2952,7 @@ async function createBookingActionInternal(
 
   const access =
     await getUnifiedAccess(
-      supabase,
+      sessionSupabase,
     );
 
   if (
@@ -2965,6 +2965,11 @@ async function createBookingActionInternal(
       "You do not have permission to create bookings.",
     );
   }
+
+  // Authorization must use the caller's session. After that check, the
+  // booking graph is persisted as one trusted server-side operation so it is
+  // not broken by the caller's table or column grants.
+  const supabase = createServiceClient();
 
   const bookingAttemptId =
     getString(
@@ -3371,8 +3376,7 @@ async function createBookingActionInternal(
       eventStartTime,
       eventEndTime,
       bookingActor,
-      supabase:
-        executionContext?.supabase,
+      supabase,
     });
 
   await validateRequiredModifierGroups({
@@ -4130,7 +4134,7 @@ async function createBookingActionInternal(
 
   if (isStaffSendToCustomer) {
     const { data: authData } =
-      await supabase.auth.getUser();
+      await sessionSupabase.auth.getUser();
 
     try {
       const completionSession =
@@ -4276,10 +4280,7 @@ async function createBookingActionInternal(
         "",
       balanceDue,
       items,
-      supabaseClient:
-        executionContext?.supabase
-          ? supabase
-          : undefined,
+      supabaseClient: supabase,
     });
   }
 
