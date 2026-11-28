@@ -332,7 +332,39 @@ async function getCustomerBookingDetailsFromTables(params: {
   const bookingResult =
     await supabase
       .from("bookings")
-      .select("*")
+      .select(
+        `
+        id,
+        booking_number,
+        status,
+        event_date,
+        event_start_time,
+        event_end_time,
+        delivery_date,
+        pickup_date,
+        delivery_window_start,
+        delivery_window_end,
+        pickup_window_start,
+        pickup_window_end,
+        setup_address,
+        setup_city,
+        setup_state,
+        setup_zip,
+        venue_type,
+        surface_type,
+        power_available,
+        generator_required,
+        delivery_status,
+        pickup_status,
+        coi_required,
+        coi_status,
+        ball_colors,
+        customer_notes,
+        setup_photo_url,
+        pickup_photo_url,
+        created_at
+      `,
+      )
       .eq(
         "id",
         bookingId,
@@ -765,9 +797,24 @@ async function getCustomerBookingDetailsFromTables(params: {
   ) {
     const state =
       authoritativeData as {
+        booking?: unknown;
         contract?: unknown;
         payments?: unknown;
       };
+
+    const authoritativeBooking =
+      state.booking &&
+      typeof state.booking === "object" &&
+      !Array.isArray(state.booking)
+        ? (state.booking as Record<string, unknown>)
+        : null;
+
+    if (authoritativeBooking) {
+      (bookingResult.data as any) = {
+        ...(bookingResult.data as any),
+        ...authoritativeBooking,
+      };
+    }
 
     if (
       state.contract &&
@@ -809,8 +856,7 @@ async function getCustomerBookingDetailsFromTables(params: {
         },
       );
 
-  const bookingRow =
-    bookingResult.data as any;
+  const bookingRow = bookingResult.data as any;
 
   const booking = {
     ...bookingRow,

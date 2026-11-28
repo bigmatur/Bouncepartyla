@@ -34,7 +34,6 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const selectedDate = normalizeDateParam(searchParams.get("date"));
-
   if (!selectedDate) {
     return NextResponse.json({ error: "Invalid date" }, { status: 400 });
   }

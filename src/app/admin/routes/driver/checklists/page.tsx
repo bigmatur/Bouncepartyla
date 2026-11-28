@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { requireAdminUser } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 import {
   quickToggleDriverChecklistItemAction,
   updateDriverRouteStopStatusAction,
@@ -447,6 +448,7 @@ export default async function DriverChecklistPage({
   const selectedDriver = String(resolvedSearchParams?.driver || "").trim();
 
   const { supabase, access } = await requireAdminUser();
+  const privilegedSupabase = createServiceClient();
 
   if (!access.can("routes.view") && access.role !== "driver") {
     redirect("/unauthorized");
@@ -545,7 +547,7 @@ export default async function DriverChecklistPage({
   const [bookingsResult, checklistResult, modifiersResult, photosResult, stopsBookingsFallbackResult, bookingItemsFallbackResult] =
     bookingIds.length > 0
       ? await Promise.all([
-          supabase
+          privilegedSupabase
             .from("bookings")
             .select(
               `
@@ -577,7 +579,7 @@ export default async function DriverChecklistPage({
             `
             )
             .in("id", bookingIds),
-          supabase
+          privilegedSupabase
             .from("booking_checklist_items")
             .select(
               `
@@ -619,16 +621,16 @@ export default async function DriverChecklistPage({
             .in("booking_id", bookingIds)
             .order("sort_order", { ascending: true })
             .order("created_at", { ascending: true }),
-          supabase
+          privilegedSupabase
             .from("booking_modifiers")
             .select("*, modifiers (id, name, image_url)")
             .in("booking_id", bookingIds),
-          supabase
+          privilegedSupabase
             .from("booking_photos")
             .select("id, booking_id, photo_type, photo_url, caption, created_at")
             .in("booking_id", bookingIds)
             .order("created_at", { ascending: false }),
-          supabase
+          privilegedSupabase
             .from("route_stops")
             .select(
               `
@@ -678,7 +680,7 @@ export default async function DriverChecklistPage({
             .in("booking_id", bookingIds)
             .eq("stop_date", selectedDate)
             .in("stop_type", ["delivery", "pickup"]),
-          supabase
+          privilegedSupabase
             .from("booking_items")
             .select("id, booking_id")
             .in("booking_id", bookingIds),

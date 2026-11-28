@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getUnifiedAccess } from "@/lib/auth/access";
 import {
   getRouteWeatherForecast,
@@ -475,7 +476,12 @@ export default async function AdminRoutesPage({
   const query = String(resolvedSearchParams?.q || "").trim();
 
   const supabase = await createClient();
+  const privilegedSupabase = createServiceClient();
   const access = await getUnifiedAccess(supabase);
+  const canViewContactData = access.can("customers.view_contact_data");
+  const canViewFinancials =
+    access.can("bookings.view_financials") && access.can("payments.view");
+  const canViewInternalNotes = access.can("bookings.view_internal_notes");
 
   if (!access.user) {
     redirect("/login");
@@ -495,7 +501,7 @@ export default async function AdminRoutesPage({
     redirect(`/driver/routes?${queryParams.toString()}`);
   }
 
-  const warehouseSettingsResult = await supabase
+  const warehouseSettingsResult = await privilegedSupabase
     .from("system_settings")
     .select("warehouse_address, warehouse_city, warehouse_state, warehouse_zip")
     .limit(1)
@@ -518,7 +524,7 @@ export default async function AdminRoutesPage({
     .join(", ");
 
   let stopsResult = await fetchRouteStopsForRoutes(
-    supabase,
+    privilegedSupabase,
     selectedDate,
     selectedStatus,
     selectedType,
@@ -530,7 +536,7 @@ export default async function AdminRoutesPage({
   if (stopsResult.error && isMissingTableError(stopsResult.error)) {
     supportsRouteStopWindows = false;
     stopsResult = await fetchRouteStopsForRoutes(
-      supabase,
+      privilegedSupabase,
       selectedDate,
       selectedStatus,
       selectedType,
@@ -824,7 +830,7 @@ export default async function AdminRoutesPage({
   // on the nested route_stops -> bookings -> booking_items payload.
   const completeBookingItemsResult =
     bookingIds.length > 0
-      ? await supabase
+      ? await privilegedSupabase
           .from("booking_items")
           .select(
             `
@@ -975,7 +981,7 @@ export default async function AdminRoutesPage({
 
   const bookingRouteStopsResult =
     bookingIds.length > 0
-      ? await supabase
+      ? await privilegedSupabase
           .from("route_stops")
           .select(
             supportsRouteStopWindows
@@ -1026,9 +1032,9 @@ export default async function AdminRoutesPage({
   const bookingRouteStops = (bookingRouteStopsResult.data || []) as any[];
 
   const [driversResult, checklistResult, modifiersResult] = await Promise.all([
-    fetchRouteDriversForRoutes(supabase),
+    fetchRouteDriversForRoutes(privilegedSupabase),
     bookingIds.length > 0
-      ? supabase
+      ? privilegedSupabase
           .from("booking_checklist_items")
           .select(
             `
@@ -1054,7 +1060,7 @@ export default async function AdminRoutesPage({
           .order("sort_order", { ascending: true })
       : Promise.resolve({ data: [], error: null } as any),
     bookingIds.length > 0
-      ? supabase
+      ? privilegedSupabase
           .from("booking_modifiers")
           .select("*")
           .in("booking_id", bookingIds)
@@ -1145,7 +1151,6 @@ export default async function AdminRoutesPage({
     0,
   );
 
-
   const driverPingsResult = await supabase
     .from("driver_location_pings")
     .select(
@@ -1181,6 +1186,44 @@ export default async function AdminRoutesPage({
   const liveDriverLocations = Array.from(
     latestDriverLocationByName.values(),
   );
+
+  const maskedStopsWithCompleteDurations = stopsWithCompleteDurations.map((stop: any) => {
+    const booking = Array.isArray(stop.bookings) ? stop.bookings[0] || null : stop.bookings || null;
+
+    if (!booking) return stop;
+
+    const customer = Array.isArray(booking.customers)
+      ? booking.customers[0] || null
+      : booking.customers || null;
+
+    const patchedCustomer = customer
+      ? {
+          ...customer,
+          phone: canViewContactData ? customer.phone : null,
+          email: canViewContactData ? customer.email : null,
+        }
+      : customer;
+
+    const patchedBooking = {
+      ...booking,
+      internal_notes: canViewInternalNotes ? booking.internal_notes : null,
+      balance_due: canViewFinancials ? booking.balance_due : null,
+      customers: Array.isArray(booking.customers)
+        ? [patchedCustomer]
+        : patchedCustomer,
+    };
+
+    return {
+      ...stop,
+      balance_due: canViewFinancials ? stop.balance_due : null,
+      bookings: Array.isArray(stop.bookings) ? [patchedBooking] : patchedBooking,
+    };
+  });
+
+  const maskedChecklistItems = checklistItems.map((row: any) => ({
+    ...row,
+    notes: canViewInternalNotes ? row.notes : null,
+  }));
 
   return (
     <div className="admin-ipad-page admin-ipad-route-board space-y-3 sm:space-y-6">
@@ -1269,10 +1312,10 @@ export default async function AdminRoutesPage({
       </section>
 
       <RouteBoardClient
-        stops={stopsWithCompleteDurations}
+        stops={maskedStopsWithCompleteDurations}
         weatherByStopId={weatherByStopId}
         drivers={drivers}
-        checklistItems={checklistItems}
+        checklistItems={maskedChecklistItems}
         modifiers={modifiers}
         selectedDate={selectedDate}
         selectedType={selectedType}

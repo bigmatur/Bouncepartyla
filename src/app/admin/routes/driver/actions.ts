@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { ensureWorkStartedAction } from "@/app/time-clock/actions";
+import { getUnifiedAccess } from "@/lib/auth/access";
 
 const META_START = "[[STAFF_META]]";
 const META_END = "[[/STAFF_META]]";
@@ -96,6 +97,7 @@ function buildNotes({
 
 export async function updateDriverAppStopStatusAction(formData: FormData) {
   const supabase = await createClient();
+  const access = await getUnifiedAccess(supabase);
 
   const stopId = getString(formData, "stopId");
   const status = getString(formData, "status");
@@ -110,7 +112,7 @@ export async function updateDriverAppStopStatusAction(formData: FormData) {
     throw new Error("Missing status.");
   }
 
-  const now = new Date().toISOString();
+  const isElevatedRouteEditor = access.can("routes.edit");
 
   // The first actual route action also starts the driver's work shift.
   // This is idempotent: an already open shift is reused.
@@ -126,26 +128,24 @@ export async function updateDriverAppStopStatusAction(formData: FormData) {
     }
   }
 
-  const updateData: Record<string, any> = {
-    status,
-    updated_at: now,
-  };
+  if (isElevatedRouteEditor) {
+    const adminResult = await supabase.rpc("admin_update_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  if (status === "arrived") {
-    updateData.arrived_at = now;
-  }
+    if (adminResult.error) {
+      throw new Error(adminResult.error.message);
+    }
+  } else {
+    const rpcResult = await supabase.rpc("update_my_route_stop_status", {
+      p_stop_id: stopId,
+      p_status: status,
+    });
 
-  if (["installed", "picked_up", "completed"].includes(status)) {
-    updateData.completed_at = now;
-  }
-
-  const { error } = await supabase
-    .from("route_stops")
-    .update(updateData)
-    .eq("id", stopId);
-
-  if (error) {
-    throw new Error(error.message);
+    if (rpcResult.error) {
+      throw new Error(rpcResult.error.message);
+    }
   }
 
   revalidateDriverApp(date, driver);

@@ -10,7 +10,7 @@ import { revalidatePath } from "next/cache";
 
 import { createClient as createServerClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { getUnifiedAccess } from "@/lib/auth/access";
+import { getUnifiedAccess, hasStaffPermission } from "@/lib/auth/access";
 import {
   createStripeCheckoutSession,
   getApplicationOrigin,
@@ -500,7 +500,10 @@ async function getDiscountSecuritySettings() {
 }
 
 async function getContractSettings() {
-  const supabase = await createClient();
+  // The caller has already verified bookings.create. Configuration tables are
+  // intentionally not exposed to every authenticated staff role, so read them
+  // through the server-only boundary used by the new-booking bootstrap.
+  const supabase = createServiceClient();
 
   const { data, error } = await supabase
     .from("booking_contract_settings")
@@ -526,7 +529,9 @@ async function getContractSettings() {
 }
 
 async function getReceiptDesignSettings() {
-  const supabase = await createClient();
+  // Keep receipt configuration private while allowing an authorized booking
+  // creator to finish the server-side workflow.
+  const supabase = createServiceClient();
 
   const { data, error } = await supabase
     .from("booking_receipt_design_settings")
@@ -778,7 +783,10 @@ async function validateBookingTimePolicy(params: {
     return;
   }
 
-  const supabase = await createClient();
+  // createBookingActionInternal has already authorized bookings.create. The
+  // scheduling configuration stays private from browser roles and is read by
+  // this server-side validation boundary.
+  const supabase = createServiceClient();
 
   const {
     data: exception,
@@ -2945,9 +2953,8 @@ async function createBookingActionInternal(
     );
 
   if (
-    !access.user ||
-    !access.isActive ||
-    !access.can(
+    !hasStaffPermission(
+      access,
       "bookings.create",
     )
   ) {
@@ -4573,9 +4580,10 @@ export async function createMobileBookingAction(
     await getUnifiedAccess(supabase);
 
   if (
-    !access.user ||
-    !access.isActive ||
-    !access.can("bookings.create")
+    !hasStaffPermission(
+      access,
+      "bookings.create",
+    )
   ) {
     throw new Error(
       "You do not have permission to create bookings.",

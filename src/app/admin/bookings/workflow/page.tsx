@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 
 type PageProps = {
   params: Promise<{
@@ -301,7 +302,11 @@ export default async function BookingWorkflowPage({ params }: PageProps) {
     notFound();
   }
 
-  const supabase = await createClient();
+  const { supabase, access } = await requireAdminPermission("bookings.view");
+  const trustedSupabase = createServiceClient();
+  const canViewContactData = access.can("customers.view_contact_data");
+  const canViewPayments = access.can("payments.view") && access.can("bookings.view_financials");
+  const canViewContracts = access.can("contracts.view");
 
   const [
     bookingResult,
@@ -318,6 +323,7 @@ export default async function BookingWorkflowPage({ params }: PageProps) {
       .select(
         `
         id,
+        customer_id,
         booking_number,
         status,
         event_date,
@@ -327,20 +333,11 @@ export default async function BookingWorkflowPage({ params }: PageProps) {
         setup_city,
         setup_state,
         setup_zip,
-        subtotal,
-        delivery_fee,
-        tax_amount,
-        total_amount,
-        deposit_amount,
-        balance_due,
-        contract_status,
         created_at,
         updated_at,
         customers (
           id,
-          full_name,
-          phone,
-          email
+          full_name
         )
       `
       )
@@ -497,18 +494,22 @@ export default async function BookingWorkflowPage({ params }: PageProps) {
       .order("created_at", { ascending: false })
       .limit(100),
 
-    supabase
-      .from("payments")
-      .select("id, amount, method, status, paid_at, created_at")
-      .eq("booking_id", bookingId)
-      .order("created_at", { ascending: false }),
+    canViewPayments
+      ? supabase
+          .from("payments")
+          .select("id, amount, method, status, paid_at, created_at")
+          .eq("booking_id", bookingId)
+          .order("created_at", { ascending: false })
+      : Promise.resolve({ data: [], error: null } as any),
 
-    supabase
-      .from("contracts")
-      .select("id, status, sent_at, viewed_at, signed_at, created_at")
-      .eq("booking_id", bookingId)
-      .order("created_at", { ascending: false })
-      .limit(1),
+    canViewContracts
+      ? supabase
+          .from("contracts")
+          .select("id, status, sent_at, viewed_at, signed_at, created_at")
+          .eq("booking_id", bookingId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+      : Promise.resolve({ data: [], error: null } as any),
   ]);
 
   if (bookingResult.error) {
@@ -547,8 +548,64 @@ export default async function BookingWorkflowPage({ params }: PageProps) {
     throw new Error(contractsResult.error.message);
   }
 
-  const booking = bookingResult.data as any;
-  const customer = getOne(booking.customers);
+  const booking = { ...(bookingResult.data as any) };
+  const customerId = String(booking.customer_id || "").trim();
+
+  const [bookingSensitiveResult, customerContactResult] = await Promise.all([
+    canViewPayments
+      ? trustedSupabase.rpc("get_booking_sensitive_snapshot", {
+          p_booking_id: bookingId,
+        })
+      : Promise.resolve({ data: null, error: null } as any),
+    canViewContactData && customerId
+      ? trustedSupabase.rpc("get_customer_contact_snapshot", {
+          p_customer_id: customerId,
+        })
+      : Promise.resolve({ data: null, error: null } as any),
+  ]);
+
+  if (bookingSensitiveResult.error) {
+    throw new Error(bookingSensitiveResult.error.message);
+  }
+
+  if (customerContactResult.error) {
+    throw new Error(customerContactResult.error.message);
+  }
+
+  const sensitive =
+    bookingSensitiveResult.data &&
+    typeof bookingSensitiveResult.data === "object" &&
+    (bookingSensitiveResult.data as any).found
+      ? (bookingSensitiveResult.data as Record<string, unknown>)
+      : null;
+
+  booking.subtotal = Number(sensitive?.subtotal || 0);
+  booking.delivery_fee = Number(sensitive?.delivery_fee || 0);
+  booking.tax_amount = Number(sensitive?.tax_amount || 0);
+  booking.total_amount = Number(sensitive?.total_amount || 0);
+  booking.deposit_amount = Number(sensitive?.deposit_amount || 0);
+  booking.balance_due = Number(sensitive?.balance_due || 0);
+  booking.contract_status = String(sensitive?.contract_status || booking.contract_status || "");
+
+  const contactSnapshot =
+    customerContactResult.data &&
+    typeof customerContactResult.data === "object" &&
+    (customerContactResult.data as any).found
+      ? (customerContactResult.data as Record<string, unknown>)
+      : null;
+
+  const rawCustomer = getOne(booking.customers);
+  const customer = canViewContactData
+    ? {
+        ...rawCustomer,
+        phone: String(contactSnapshot?.phone || "") || null,
+        email: String(contactSnapshot?.email || "") || null,
+      }
+    : {
+        ...rawCustomer,
+        phone: null,
+        email: null,
+      };
 
   const reservations = reservationsResult.data || [];
   const routeStops = routeStopsResult.data || [];

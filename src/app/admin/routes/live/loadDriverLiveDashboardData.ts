@@ -2,6 +2,7 @@ import "server-only";
 
 import { getGoogleDrivingDistanceMiles } from "@/lib/maps/google-distance";
 import { bookingItemsProductSummary } from "@/lib/booking/booking-items-summary";
+import { createServiceClient } from "@/lib/supabase/service";
 
 export type DriverDashboardItem = {
   id: string;
@@ -311,8 +312,9 @@ export async function loadDriverLiveDashboardData(params: {
   selectedDate: string;
 }) {
   const { supabase, selectedDate } = params;
+  const privilegedSupabase = createServiceClient();
 
-  const driversResult = await supabase
+  const driversResult = await privilegedSupabase
     .from("route_drivers")
     .select(
       `
@@ -344,7 +346,7 @@ export async function loadDriverLiveDashboardData(params: {
       heading,
       speed,
       created_at
-    `
+      `,
     )
     .eq("route_date", selectedDate)
     .gte("created_at", new Date(Date.now() - 1000 * 60 * 60 * 12).toISOString())
@@ -364,7 +366,7 @@ export async function loadDriverLiveDashboardData(params: {
     }
   }
 
-  const stopsResult = await supabase
+  const stopsResult = await privilegedSupabase
     .from("route_stops")
     .select(
       `

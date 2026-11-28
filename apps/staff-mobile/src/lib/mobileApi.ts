@@ -110,6 +110,35 @@ async function authenticatedFetch<T>(
   }
 }
 
+export type MobileStaffAccessContext = {
+  role: string | null;
+  displayName: string;
+  isActive: boolean;
+  defaultInterface: "admin" | "driver" | "customer";
+  availableInterfaces: Array<"admin" | "driver">;
+  permissions: string[];
+  driverId: string | null;
+};
+
+export async function loadStaffAccessFromMobile() {
+  const result = await authenticatedFetch<{
+    success: true;
+    data: MobileStaffAccessContext;
+  }>("/api/mobile/access", { method: "GET" });
+
+  if (!result.success || !result.data?.data) {
+    return {
+      success: false as const,
+      error: result.error || "Could not load your staff access.",
+    };
+  }
+
+  return {
+    success: true as const,
+    data: result.data.data,
+  };
+}
+
 export async function cancelBookingFromMobile(
   bookingId: string,
   cancellationReason: string,
@@ -907,6 +936,184 @@ export async function loadDriverRouteWeatherFromMobile(date: string) {
   return {
     success: true as const,
     data: result.data?.data || {},
+  };
+}
+
+export type MobileAdminBookingsListResult = {
+  bookings: any[];
+  permissions: {
+    canViewFinancials: boolean;
+    canViewInternalNotes: boolean;
+    canViewContactData: boolean;
+  };
+};
+
+export async function loadAdminBookingsFromMobile(params?: { eventDate?: string }) {
+  const query = params?.eventDate
+    ? `?eventDate=${encodeURIComponent(params.eventDate)}`
+    : "";
+
+  const result = await authenticatedFetch<{
+    success: true;
+    data: MobileAdminBookingsListResult;
+  }>(`/api/admin/mobile/bookings/list${query}`, {
+    method: "GET",
+  });
+
+  if (!result.success) {
+    return {
+      success: false as const,
+      error: result.error || "Could not load bookings.",
+    };
+  }
+
+  if (!result.data?.data) {
+    return {
+      success: false as const,
+      error: "Bookings were not returned by the server.",
+    };
+  }
+
+  return {
+    success: true as const,
+    data: result.data.data,
+  };
+}
+
+export type MobileAdminBookingPaymentsResult = {
+  booking: {
+    id: string;
+    booking_number?: string | null;
+    total_amount?: number | string | null;
+    amount_paid?: number | string | null;
+    balance_due?: number | string | null;
+    payment_status?: string | null;
+  };
+  payments: Array<{
+    id: string;
+    amount?: number | string | null;
+    method?: string | null;
+    status?: string | null;
+    paid_at?: string | null;
+    created_at?: string | null;
+    external_reference?: string | null;
+    note?: string | null;
+    tip_amount?: number | string | null;
+  }>;
+};
+
+export async function loadAdminBookingPaymentsFromMobile(bookingId: string) {
+  const safeBookingId = String(bookingId || "").trim();
+
+  if (!safeBookingId) {
+    return {
+      success: false as const,
+      error: "Booking ID is required.",
+    };
+  }
+
+  const result = await authenticatedFetch<{
+    success: true;
+    data: MobileAdminBookingPaymentsResult;
+  }>(`/api/admin/mobile/bookings/${encodeURIComponent(safeBookingId)}/payments`, {
+    method: "GET",
+  });
+
+  if (!result.success) {
+    return {
+      success: false as const,
+      error: result.error || "Could not load booking payments.",
+    };
+  }
+
+  if (!result.data?.data) {
+    return {
+      success: false as const,
+      error: "Booking payments were not returned by the server.",
+    };
+  }
+
+  return {
+    success: true as const,
+    data: result.data.data,
+  };
+}
+
+export type MobileAdminCustomersListResult = {
+  customers: any[];
+  permissions: {
+    canViewContactData: boolean;
+    canViewSensitive: boolean;
+  };
+};
+
+export async function loadAdminCustomersFromMobile(query?: string) {
+  const normalized = String(query || "").trim();
+  const suffix = normalized ? `?q=${encodeURIComponent(normalized)}` : "";
+
+  const result = await authenticatedFetch<{
+    success: true;
+    data: MobileAdminCustomersListResult;
+  }>(`/api/admin/mobile/customers/list${suffix}`, {
+    method: "GET",
+  });
+
+  if (!result.success) {
+    return {
+      success: false as const,
+      error: result.error || "Could not load customers.",
+    };
+  }
+
+  if (!result.data?.data) {
+    return {
+      success: false as const,
+      error: "Customers were not returned by the server.",
+    };
+  }
+
+  return {
+    success: true as const,
+    data: result.data.data,
+  };
+}
+
+export type MobileAdminDashboardResult = {
+  bookings: any[];
+  payments: any[];
+  routeStops: any[];
+  inventoryUnits: any[];
+  permissions: {
+    canViewFinancials: boolean;
+    canViewPayments: boolean;
+  };
+};
+
+export async function loadAdminDashboardFromMobile() {
+  const result = await authenticatedFetch<{
+    success: true;
+    data: MobileAdminDashboardResult;
+  }>("/api/admin/mobile/dashboard", {
+    method: "GET",
+  });
+
+  if (!result.success) {
+    return {
+      success: false as const,
+      error: result.error || "Could not load dashboard.",
+    };
+  }
+
+  if (!result.data?.data) {
+    return {
+      success: false as const,
+      error: "Dashboard data was not returned by the server.",
+    };
+  }
+
+  return {
+    success: true as const,
+    data: result.data.data,
   };
 }
 

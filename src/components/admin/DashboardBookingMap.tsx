@@ -59,9 +59,11 @@ function formatMoney(value: number) {
 export default function DashboardBookingMap({
   apiKey,
   points,
+  showFinancials = false,
 }: {
   apiKey: string;
   points: BookingMapPoint[];
+  showFinancials?: boolean;
 }) {
   const mapRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState("");
@@ -136,7 +138,9 @@ export default function DashboardBookingMap({
           content.append(customerName, document.createElement("br"));
 
           const bookingDetails = document.createElement("span");
-          bookingDetails.textContent = `${point.eventDate} · ${formatMoney(point.totalAmount)}`;
+          bookingDetails.textContent = showFinancials
+            ? `${point.eventDate} · ${formatMoney(point.totalAmount)}`
+            : point.eventDate;
           content.append(bookingDetails, document.createElement("br"));
 
           const bookingLink = document.createElement("a");
@@ -166,7 +170,7 @@ export default function DashboardBookingMap({
       cancelled = true;
       markers.forEach((marker) => marker.setMap(null));
     };
-  }, [apiKey, points]);
+  }, [apiKey, points, showFinancials]);
 
   if (!apiKey) {
     return <p className="py-12 text-center text-sm text-[#81766c]">Google Maps API key is not configured.</p>;

@@ -1,8 +1,7 @@
-import { createClient } from "@/lib/supabase/server";
+import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 import { resolveCustomerDisplayStatus } from "@/lib/booking/customer-display-status";
-import { getUnifiedAccess } from "@/lib/auth/access";
-import { redirect } from "next/navigation";
 import { archiveSelectedBookingsAction } from "./actions";
 import { restoreArchivedBookingFromListAction } from "./[id]/booking-admin-actions";
 import {
@@ -230,16 +229,11 @@ export default async function AdminBookingsPage({
 
   const returnTo = `/admin/bookings${returnParams.toString() ? `?${returnParams.toString()}` : ""}`;
 
-  const supabase = await createClient();
-  const access = await getUnifiedAccess(supabase);
-
-  if (!access.user) {
-    redirect("/login");
-  }
-
-  if (!access.isActive || !access.can("bookings.view")) {
-    redirect("/unauthorized");
-  }
+  const { supabase, access } = await requireAdminPermission("bookings.view");
+  const privilegedSupabase = createServiceClient();
+  const canViewFinancials = access.can("bookings.view_financials");
+  const canViewContactData = access.can("customers.view_contact_data");
+  const canViewInternalNotes = access.can("bookings.view_internal_notes");
 
   const bookingSelectWithArchive = `
       id,
@@ -306,7 +300,7 @@ export default async function AdminBookingsPage({
     .replace(",\n      archived_at", "");
 
   function buildBookingsRequest(selectClause: string) {
-    let request = supabase
+    let request = privilegedSupabase
       .from("bookings")
       .select(selectClause)
       .order("event_date", { ascending: false })
@@ -366,7 +360,29 @@ export default async function AdminBookingsPage({
     return booking;
   });
 
-  const scopedBookings = normalizedBookings.filter((booking: any) => {
+  const sanitizedBookings = normalizedBookings.map((booking: any) => {
+    const customer = getOne(booking.customers);
+    const safeCustomer = canViewContactData
+      ? customer
+      : {
+          ...customer,
+          phone: null,
+          email: null,
+        };
+
+    return {
+      ...booking,
+      internal_notes: canViewInternalNotes ? booking.internal_notes : null,
+      total_amount: canViewFinancials ? booking.total_amount : null,
+      deposit_amount: canViewFinancials ? booking.deposit_amount : null,
+      amount_paid: canViewFinancials ? booking.amount_paid : null,
+      balance_due: canViewFinancials ? booking.balance_due : null,
+      payment_status: canViewFinancials ? booking.payment_status : null,
+      customers: safeCustomer ? [safeCustomer] : booking.customers,
+    };
+  });
+
+  const scopedBookings = sanitizedBookings.filter((booking: any) => {
     const archived = Boolean(booking.archived_at);
     const approvalState = String(booking.customer_approval_state || "").toLowerCase();
     const approvalRevision = Number(booking.customer_approval_revision || 0);
@@ -410,8 +426,8 @@ export default async function AdminBookingsPage({
           booking.setup_zip,
           booking.archive_reason,
           customer?.full_name,
-          customer?.phone,
-          customer?.email,
+          canViewContactData ? customer?.phone : "",
+          canViewContactData ? customer?.email : "",
           products,
         ]
           .filter(Boolean)
@@ -423,7 +439,7 @@ export default async function AdminBookingsPage({
     : scopedBookings;
 
   const filteredBookings =
-    selectedBalance === "due"
+    canViewFinancials && selectedBalance === "due"
       ? bookings.filter((booking: any) => Number(booking.balance_due || 0) > 0)
       : bookings;
 
@@ -492,7 +508,9 @@ export default async function AdminBookingsPage({
   const today = todayISO();
   const todayBookings = scopedBookings.filter((booking: any) => booking.event_date === today);
   const openBookings = scopedBookings.filter((booking: any) => !["cancelled", "canceled", "closed", "refunded"].includes(String(booking.status || "")));
-  const totalBalance = filteredBookings.reduce((sum: number, booking: any) => sum + Number(booking.balance_due || 0), 0);
+  const totalBalance = canViewFinancials
+    ? filteredBookings.reduce((sum: number, booking: any) => sum + Number(booking.balance_due || 0), 0)
+    : 0;
 
   const statusOptions = [
     "awaiting_approval",
@@ -540,7 +558,7 @@ export default async function AdminBookingsPage({
         <SummaryCard label="Loaded bookings" value={allBookings.length} />
         <SummaryCard label="Today" value={todayBookings.length} hint={formatDate(today)} />
         <SummaryCard label="Open" value={openBookings.length} />
-        <SummaryCard label="Balance due" value={formatMoney(totalBalance)} />
+        <SummaryCard label="Balance due" value={canViewFinancials ? formatMoney(totalBalance) : "Restricted"} />
       </section>
 
       <section className="min-w-0 overflow-hidden rounded-[22px] border border-black/5 bg-white shadow-[0_8px_26px_rgba(0,0,0,0.04)] sm:rounded-[30px] sm:shadow-[0_12px_40px_rgba(0,0,0,0.04)]">
@@ -813,7 +831,7 @@ export default async function AdminBookingsPage({
                       <div className="mt-1 line-clamp-2 text-[13px] font-semibold leading-5 text-[#1f1e1b] sm:text-sm">
                         {compactProductTitle}
                       </div>
-                      <div className="mt-1 truncate text-xs text-[#6c6258] sm:text-sm">{customer?.full_name || "No customer"} · {customer?.phone || "No phone"}</div>
+                      <div className="mt-1 truncate text-xs text-[#6c6258] sm:text-sm">{customer?.full_name || "No customer"} · {canViewContactData ? (customer?.phone || "No phone") : "Restricted"}</div>
                       {address && <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#8b8177]">{address}</div>}
                     </div>
 
@@ -824,9 +842,9 @@ export default async function AdminBookingsPage({
                       </div>
 
                       <div className="mt-2 text-right sm:mt-2">
-                        <div className="font-semibold text-[#1f1e1b]">{formatMoney(booking.total_amount)}</div>
+                        <div className="font-semibold text-[#1f1e1b]">{canViewFinancials ? formatMoney(booking.total_amount) : "Restricted"}</div>
                         <div className={hasBalance ? "text-red-700" : "text-emerald-700"}>
-                          Balance: {formatMoney(booking.balance_due)}
+                          Balance: {canViewFinancials ? formatMoney(booking.balance_due) : "Restricted"}
                         </div>
                       </div>
                     </div>

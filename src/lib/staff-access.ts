@@ -25,11 +25,11 @@ const LEGACY_PERMISSION_MAP: Record<StaffPermission, AppPermission[]> = {
   catalog: ["catalog.view", "catalog.edit"],
   inventory: ["inventory.view", "inventory.edit"],
   reports: ["reports.view"],
-  settings: ["settings.view", "settings.edit", "staff.view", "staff.edit"],
+  settings: ["settings.view", "settings.edit", "staff.view", "staff.create", "staff.edit", "roles.view"],
 };
 
 export async function getCurrentStaffAccess(supabase: any): Promise<StaffAccess> {
-  const enforceRbac = process.env.ENFORCE_STAFF_RBAC === "true";
+  const enforceRbac = process.env.ENFORCE_STAFF_RBAC !== "false";
 
   const access = await getUnifiedAccess(supabase);
   const user = access.user || null;
@@ -41,15 +41,11 @@ export async function getCurrentStaffAccess(supabase: any): Promise<StaffAccess>
       role: "admin",
       permissions: [],
       driverName: null,
-      can: (_permission: StaffPermission) => !enforceRbac,
+      can: (_permission: StaffPermission) => false,
     };
   }
 
   const can = (permission: StaffPermission) => {
-    if (!enforceRbac) {
-      return true;
-    }
-
     return (LEGACY_PERMISSION_MAP[permission] || []).some((mappedPermission) => access.can(mappedPermission));
   };
 

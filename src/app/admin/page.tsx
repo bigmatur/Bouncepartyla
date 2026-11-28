@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 import DashboardBookingMap from "@/components/admin/DashboardBookingMap";
 import { loadGa4Analytics } from "@/lib/analytics/ga4";
 
@@ -206,46 +207,61 @@ function CompactList({
 
 export default async function DashboardPage({ searchParams }: { searchParams?: SearchParams }) {
   const { supabase, access } = await requireAdminPermission("dashboard.view");
+  const privilegedSupabase = createServiceClient();
 
   if (access.role === "driver") {
     redirect("/driver");
   }
 
+  const canViewFinancials = access.can("bookings.view_financials");
+  const canViewPayments = canViewFinancials && access.can("payments.view");
+  const canViewInventory = access.can("inventory.view");
+  const canViewRoutes = access.can("routes.view");
+  const canViewReports = access.can("reports.view");
+  const availableViews: SearchParams["view"][] = [
+    "overview",
+    ...(canViewFinancials ? (["products"] as const) : []),
+    ...(canViewInventory ? (["components"] as const) : []),
+    ...(canViewPayments ? (["payments"] as const) : []),
+    ...(canViewReports ? (["analytics"] as const) : []),
+  ];
   const params = searchParams || {};
   const period = resolveRange(params);
-  const view = params.view || "overview";
+  const requestedView = params.view || "overview";
+  const view = availableViews.includes(requestedView) ? requestedView : "overview";
   const showAllLocations = params.locations === "all";
   const showAllTaxCities = params.taxCities === "all";
   const fromTs = `${period.from}T00:00:00`;
   const toTs = `${period.to}T23:59:59.999`;
-  const ga4Analytics = view === "analytics"
+  const ga4Analytics = view === "analytics" && canViewReports
     ? await loadGa4Analytics({ from: period.from, to: period.to })
     : null;
 
   const [bookingsResult, paymentsResult, itemsResult, reservationsResult, modifiersResult, inventoryResult, routesResult] = await Promise.all([
-    supabase.from("bookings").select(`
-      id, booking_number, status, event_date, total_amount, balance_due,
-      deposit_amount, discount_amount, delivery_fee, tax_amount, created_at,
+    privilegedSupabase.from("bookings").select(`
+      id, booking_number, status, event_date, ${canViewFinancials ? "total_amount, balance_due, deposit_amount, discount_amount, delivery_fee, tax_amount," : ""} created_at,
       setup_address, setup_city, setup_state, setup_zip,
       customers (full_name)
     `).gte("event_date", period.from).lte("event_date", period.to).order("event_date"),
-    supabase.from("payments").select("id, booking_id, amount, method, status, tip_amount, external_reference, note, paid_at, created_at").gte("paid_at", fromTs).lte("paid_at", toTs).order("paid_at", { ascending: false }),
-    supabase.from("booking_items").select(`
+    canViewPayments
+      ? privilegedSupabase.from("payments").select("id, booking_id, amount, method, status, tip_amount, external_reference, note, paid_at, created_at").gte("paid_at", fromTs).lte("paid_at", toTs).order("paid_at", { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
+    canViewFinancials ? supabase.from("booking_items").select(`
       id, booking_id, quantity, unit_price, subtotal,
       products (id, name), bookings!inner (event_date, status)
-    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to),
-    supabase.from("inventory_reservations").select(`
+    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to) : Promise.resolve({ data: [], error: null }),
+    canViewInventory ? supabase.from("inventory_reservations").select(`
       id, quantity, status,
       inventory_items (id, name, sku),
       bookings!inner (event_date, status)
-    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to),
-    supabase.from("booking_modifiers").select(`
+    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to) : Promise.resolve({ data: [], error: null }),
+    canViewFinancials ? supabase.from("booking_modifiers").select(`
       id, quantity, unit_price, subtotal,
       modifiers (id, name),
       bookings!inner (event_date, status)
-    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to),
-    supabase.from("inventory_units").select("id, status"),
-    supabase.from("route_stops").select("id, stop_type, status, stop_date").gte("stop_date", period.from).lte("stop_date", period.to),
+    `).gte("bookings.event_date", period.from).lte("bookings.event_date", period.to) : Promise.resolve({ data: [], error: null }),
+    canViewInventory ? supabase.from("inventory_units").select("id, status") : Promise.resolve({ data: [], error: null }),
+    canViewRoutes ? supabase.from("route_stops").select("id, stop_type, status, stop_date").gte("stop_date", period.from).lte("stop_date", period.to) : Promise.resolve({ data: [], error: null }),
   ]);
 
   for (const result of [bookingsResult, paymentsResult, itemsResult, reservationsResult, modifiersResult, inventoryResult, routesResult]) {
@@ -292,7 +308,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
 
     let locationTaxRows: any[] = [];
 
-    if (locationZipCodes.length > 0) {
+    if (canViewFinancials && locationZipCodes.length > 0) {
       const locationTaxResult = await supabase
         .from("tax_rates_cache")
         .select("zip, tax_area_code, created_at")
@@ -471,7 +487,7 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
         </div>
         <div className="mt-4 flex min-w-0 items-center justify-between gap-3 border-t border-[#efe6dc] pt-3 sm:mt-5 sm:pt-4">
           <nav className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible">
-            {(["overview", "products", "components", "payments", "analytics"] as const).map((tab) => (
+            {availableViews.map((tab) => (
               <Link
                 key={tab}
                 href={`/admin?${query}&view=${tab}`}
@@ -489,8 +505,8 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
         {[
           { href: "/admin/bookings", label: "Bookings", active: false },
           { href: "/admin/calendar", label: "Calendar", active: true },
-          { href: "/admin/routes", label: "Routes", active: false },
-          { href: "/admin/inventory", label: "Inventory", active: false },
+          ...(canViewRoutes ? [{ href: "/admin/routes", label: "Routes", active: false }] : []),
+          ...(canViewInventory ? [{ href: "/admin/inventory", label: "Inventory", active: false }] : []),
         ].map(({ href, label, active }) => (
           <Link
             key={label}
@@ -504,20 +520,23 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
       </section>
 
       <section className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4 2xl:grid-cols-8">
-        <Metric label="Gross sales" value={money(gross)} note="Event value" tone="gold" />
-        <Metric label="Collected" value={money(collected)} note={`${successful.length} payments`} tone="green" />
-        <Metric label="Balance due" value={money(outstanding)} note="Still to collect" tone={outstanding ? "red" : "green"} />
-        <Metric label="Average booking" value={money(average)} note={`${activeBookings.length} bookings`} tone="blue" />
-        <Metric label="Discounts" value={money(discounts)} />
-        <Metric label="Tax" value={money(tax)} />
-        <Metric label="Delivery" value={money(delivery)} />
-        <Metric label="Route stops" value={`${completedStops}/${routes.length}`} note="Completed / total" />
+        <Metric label="Bookings" value={activeBookings.length} note="Active orders" tone="blue" />
+        {canViewFinancials ? <>
+          <Metric label="Gross sales" value={money(gross)} note="Event value" tone="gold" />
+          {canViewPayments ? <Metric label="Collected" value={money(collected)} note={`${successful.length} payments`} tone="green" /> : null}
+          <Metric label="Balance due" value={money(outstanding)} note="Still to collect" tone={outstanding ? "red" : "green"} />
+          <Metric label="Average booking" value={money(average)} note={`${activeBookings.length} bookings`} tone="blue" />
+          <Metric label="Discounts" value={money(discounts)} />
+          <Metric label="Tax" value={money(tax)} />
+          <Metric label="Delivery" value={money(delivery)} />
+        </> : null}
+        {canViewRoutes ? <Metric label="Route stops" value={`${completedStops}/${routes.length}`} note="Completed / total" /> : null}
       </section>
 
       {view === "overview" ? (
         <>
-          <section className="grid gap-4 sm:gap-5 lg:grid-cols-[1.45fr_1fr] xl:grid-cols-[1.7fr_1fr]">
-            <Card title="Revenue and cash collection" subtitle="Booked event revenue compared with payments actually received.">
+          <section className={`grid gap-4 sm:gap-5 ${canViewFinancials ? "lg:grid-cols-[1.45fr_1fr] xl:grid-cols-[1.7fr_1fr]" : ""}`}>
+            {canViewFinancials ? <Card title="Revenue and cash collection" subtitle="Booked event revenue compared with payments actually received.">
               <div className="-mx-1 overflow-x-auto px-1 pb-2">
                 <div className="flex min-w-[560px] items-end gap-1.5 sm:min-w-[720px] sm:gap-2">
                   {daily.map((row) => (
@@ -536,25 +555,25 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
                 <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-[#c9964f]" /> Booked sales</span>
                 <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-[#243342]" /> Collected payments</span>
               </div>
-            </Card>
+            </Card> : null}
 
             <Card title="Business snapshot" subtitle="Fast operational summary for the selected dates.">
               <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <Metric label="Bookings" value={activeBookings.length} note="Active orders" tone="blue" />
-                <Metric label="Product rentals" value={productRentalCount} note={`${products.length} products`} tone="gold" />
-                <Metric label="Component units" value={componentUnitCount} note={`${components.length} component types`} />
-                <Metric label="Tips" value={money(tips)} note="Recorded tips" tone="green" />
-                <Metric label="Available inventory" value={inventoryCounts.available} note="Ready to rent" tone="green" />
-                <Metric label="Needs attention" value={inventoryCounts.problem} note="Cleaning / repair / lost" tone={inventoryCounts.problem ? "red" : "plain"} />
+                {canViewFinancials ? <Metric label="Product rentals" value={productRentalCount} note={`${products.length} products`} tone="gold" /> : null}
+                {canViewInventory ? <Metric label="Component units" value={componentUnitCount} note={`${components.length} component types`} /> : null}
+                {canViewPayments ? <Metric label="Tips" value={money(tips)} note="Recorded tips" tone="green" /> : null}
+                {canViewInventory ? <Metric label="Available inventory" value={inventoryCounts.available} note="Ready to rent" tone="green" /> : null}
+                {canViewInventory ? <Metric label="Needs attention" value={inventoryCounts.problem} note="Cleaning / repair / lost" tone={inventoryCounts.problem ? "red" : "plain"} /> : null}
               </div>
             </Card>
           </section>
 
           <Card title="Booking map" subtitle="Client locations for bookings in the selected date range.">
-            <DashboardBookingMap apiKey={googleMapsApiKey} points={bookingMapPoints} />
+            <DashboardBookingMap apiKey={googleMapsApiKey} points={bookingMapPoints} showFinancials={canViewFinancials} />
           </Card>
 
-          <section className="grid gap-4 sm:gap-5 lg:grid-cols-2">
+          {canViewFinancials ? <section className="grid gap-4 sm:gap-5 lg:grid-cols-2">
             <Card title="Sales by location" subtitle="Bookings grouped by city for the selected period.">
               <CompactList
                 rows={(showAllLocations ? locationGroups : locationGroups.slice(0, 6)).map((row) => ({
@@ -598,13 +617,13 @@ export default async function DashboardPage({ searchParams }: { searchParams?: S
                 </Link>
               ) : null}
             </Card>
-          </section>
+          </section> : null}
 
-          <section className="grid gap-4 sm:gap-5 xl:grid-cols-3">
-            <Card title="Top products" subtitle="Best-performing rental products by revenue."><Ranking rows={products.slice(0, 6)} emptyText="No product sales." /></Card>
-            <Card title="Most-used components" subtitle="Balls, blowers, cords, rugs, tarps and other reserved warehouse items."><Ranking rows={components.slice(0, 8)} emptyText="No component reservations." valueLabel="quantity" /></Card>
-            <Card title="Payment methods" subtitle="Collected payments grouped by method."><Ranking rows={paymentMethods.slice(0, 8)} emptyText="No payments." /></Card>
-          </section>
+          {(canViewFinancials || canViewInventory || canViewPayments) ? <section className="grid gap-4 sm:gap-5 xl:grid-cols-3">
+            {canViewFinancials ? <Card title="Top products" subtitle="Best-performing rental products by revenue."><Ranking rows={products.slice(0, 6)} emptyText="No product sales." /></Card> : null}
+            {canViewInventory ? <Card title="Most-used components" subtitle="Balls, blowers, cords, rugs, tarps and other reserved warehouse items."><Ranking rows={components.slice(0, 8)} emptyText="No component reservations." valueLabel="quantity" /></Card> : null}
+            {canViewPayments ? <Card title="Payment methods" subtitle="Collected payments grouped by method."><Ranking rows={paymentMethods.slice(0, 8)} emptyText="No payments." /></Card> : null}
+          </section> : null}
         </>
       ) : null}
 

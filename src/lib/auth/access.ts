@@ -4,7 +4,9 @@ import {
   SYSTEM_PERMISSIONS,
   defaultInterfaceForRole,
   getAvailableInterfacesForAccess,
+  getAdminLandingPath,
   getBasePermissionsForRoleKey,
+  resolveGrantedPermissionsForAccess,
   isInterfaceKey,
   isStaffRole,
   isSystemRole,
@@ -37,7 +39,7 @@ const LEGACY_PERMISSION_MAP: Record<string, AppPermission[]> = {
   catalog: ["catalog.view", "catalog.edit"],
   inventory: ["inventory.view", "inventory.edit"],
   reports: ["reports.view"],
-  settings: ["settings.view", "settings.edit", "staff.view", "staff.edit"],
+  settings: ["settings.view", "settings.edit", "staff.view", "staff.create", "staff.edit", "roles.view"],
 };
 
 
@@ -277,29 +279,6 @@ async function getCustomRolesByKeys(supabase: any, roleKeys: string[]) {
   ) as Record<string, { permissions: AppPermission[]; interfaces: InterfaceKey[] }>;
 }
 
-function buildGrantedPermissions(
-  role: RoleKey,
-  additionalRoles: RoleKey[],
-  granted: AppPermission[],
-  denied: AppPermission[],
-  customRolePermissions: Record<string, AppPermission[]>
-) {
-  const permissions = new Set<AppPermission>(
-    getBasePermissionsForRoleKey(role, customRolePermissions)
-  );
-
-  additionalRoles.forEach((additionalRole) => {
-    getBasePermissionsForRoleKey(additionalRole, customRolePermissions).forEach((permission) => {
-      permissions.add(permission);
-    });
-  });
-
-  granted.forEach((permission) => permissions.add(permission));
-  denied.forEach((permission) => permissions.delete(permission));
-
-  return Array.from(permissions);
-}
-
 function getLegacyGrantedPermissions(metaPermissions: string[]) {
   const permissions = new Set<AppPermission>();
 
@@ -341,7 +320,15 @@ export async function getUnifiedAccess(supabase: any): Promise<UnifiedAccess> {
     getRouteDriverRecord(supabase, user),
   ]);
 
-  const legacyMeta = parseLegacyStaffMeta(routeDriver?.notes || null);
+  const legacyMeta = routeDriver
+    ? parseLegacyStaffMeta(routeDriver.notes || null)
+    : {
+        role: null,
+        permissions: [],
+        appPermissions: [] as AppPermission[],
+        deniedPermissions: [] as AppPermission[],
+        defaultInterface: null as InterfaceKey | null,
+      };
   const profileRole = typeof profile?.role === "string" && profile.role.trim() ? profile.role.trim() : null;
   const legacyRole = typeof legacyMeta.role === "string" && legacyMeta.role.trim()
     ? legacyMeta.role.trim()
@@ -376,7 +363,7 @@ export async function getUnifiedAccess(supabase: any): Promise<UnifiedAccess> {
   const customRoles = await getCustomRolesByKeys(
     supabase,
     [role, ...additionalRoles]
-      .filter((value): value is string => Boolean(value) && !isSystemRole(value))
+      .filter((value): value is string => Boolean(value))
   );
   const customRolePermissions = Object.fromEntries(
     Object.entries(customRoles).map(([key, value]) => [key, value.permissions])
@@ -385,24 +372,30 @@ export async function getUnifiedAccess(supabase: any): Promise<UnifiedAccess> {
     Object.entries(customRoles).map(([key, value]) => [key, value.interfaces])
   ) as Record<string, InterfaceKey[]>;
   const grantedPermissions = role
-    ? buildGrantedPermissions(
+    ? resolveGrantedPermissionsForAccess({
         role,
         additionalRoles,
-        [...legacyPermissions, ...explicitPermissions],
+        grantedPermissions: [...legacyPermissions, ...explicitPermissions],
         deniedPermissions,
-        customRolePermissions
-      )
+        customRolePermissions,
+      })
     : [];
-  const defaultInterface = isInterfaceKey(defaultInterfaceCandidate)
+  const requestedDefaultInterface = isInterfaceKey(defaultInterfaceCandidate)
     ? defaultInterfaceCandidate
     : defaultInterfaceForRole(role);
   const availableInterfaces = getAvailableInterfacesForAccess({
     role,
     additionalRoles,
     grantedPermissions,
-    defaultInterface,
+    defaultInterface: requestedDefaultInterface,
     customRoleInterfaces,
   });
+  const roleDefaultInterface = defaultInterfaceForRole(role);
+  const defaultInterface = availableInterfaces.includes(requestedDefaultInterface)
+    ? requestedDefaultInterface
+    : availableInterfaces.includes(roleDefaultInterface)
+      ? roleDefaultInterface
+      : availableInterfaces[0] || roleDefaultInterface;
 
   return {
     user,
@@ -440,7 +433,7 @@ export function safeNextPath(value: string | FormDataEntryValue | null | undefin
   return null;
 }
 
-export function getDefaultInterfacePath(access: Pick<UnifiedAccess, "defaultInterface">) {
+export function getDefaultInterfacePath(access: Pick<UnifiedAccess, "defaultInterface" | "role" | "can">) {
   if (access.defaultInterface === "customer") {
     return "/account";
   }
@@ -449,7 +442,7 @@ export function getDefaultInterfacePath(access: Pick<UnifiedAccess, "defaultInte
     return "/driver";
   }
 
-  return "/admin";
+  return getAdminLandingPath(access.role, access.can);
 }
 
 export function isAllowedPathForAccess(access: UnifiedAccess, path: string) {
@@ -462,7 +455,11 @@ export function isAllowedPathForAccess(access: UnifiedAccess, path: string) {
   }
 
   if (path.startsWith("/admin")) {
-    return isStaffRole(access.role);
+    if (path === "/admin" || path.startsWith("/admin?")) {
+      return access.isActive && access.can("dashboard.view");
+    }
+
+    return access.isActive && access.availableInterfaces.includes("admin");
   }
 
   return false;

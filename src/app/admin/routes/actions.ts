@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { assertStaffPermission } from "@/lib/staff-access";
+import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireRoutePermission } from "./permission-guard";
 
 function getString(formData: FormData, key: string) {
   const value = formData.get(key);
@@ -844,7 +845,7 @@ const allowedStatuses = [
 ];
 
 export async function createRouteStopAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.create");
 
   const stopDate = cleanDate(getNullableString(formData, "stopDate"));
   const stopType = getString(formData, "stopType") || "delivery";
@@ -961,7 +962,7 @@ export async function createRouteStopAction(formData: FormData) {
 }
 
 export async function updateRouteStopAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.edit");
 
   const stopId = getString(formData, "stopId");
 
@@ -1035,7 +1036,6 @@ export async function updateRouteStopAction(formData: FormData) {
   const updateData: Record<string, any> = {
     stop_date: stopDate,
     stop_type: stopType,
-    status,
 
     customer_name: customerName,
     customer_phone: customerPhone,
@@ -1064,18 +1064,6 @@ export async function updateRouteStopAction(formData: FormData) {
     updated_at: new Date().toISOString(),
   };
 
-  if (status === "arrived") {
-    updateData.arrived_at = new Date().toISOString();
-  }
-
-  if (
-    ["installed", "picked_up", "completed", "failed", "cancelled"].includes(
-      status,
-    )
-  ) {
-    updateData.completed_at = new Date().toISOString();
-  }
-
   if (formData.has("clientDeliveryWindows")) {
     updateData.client_delivery_windows = cleanJsonWindows(
       formData.get("clientDeliveryWindows"),
@@ -1095,6 +1083,15 @@ export async function updateRouteStopAction(formData: FormData) {
 
   if (error) {
     throw new Error(error.message);
+  }
+
+  const rpcResult = await supabase.rpc("admin_update_route_stop_status", {
+    p_stop_id: stopId,
+    p_status: status,
+  });
+
+  if (rpcResult.error) {
+    throw new Error(rpcResult.error.message);
   }
 
   const oldWasRouteStop = allowedStopTypes.includes(oldStopType);
@@ -1127,7 +1124,7 @@ export async function updateRouteStopAction(formData: FormData) {
 }
 
 export async function quickUpdateRouteStopStatusAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.edit");
 
   const stopId = getString(formData, "stopId");
   const status = getString(formData, "status") || "scheduled";
@@ -1140,37 +1137,20 @@ export async function quickUpdateRouteStopStatusAction(formData: FormData) {
     throw new Error("Invalid route stop status.");
   }
 
-  const updateData: Record<string, any> = {
-    status,
-    updated_at: new Date().toISOString(),
-  };
+  const rpcResult = await supabase.rpc("admin_update_route_stop_status", {
+    p_stop_id: stopId,
+    p_status: status,
+  });
 
-  if (status === "arrived") {
-    updateData.arrived_at = new Date().toISOString();
-  }
-
-  if (
-    ["installed", "picked_up", "completed", "failed", "cancelled"].includes(
-      status,
-    )
-  ) {
-    updateData.completed_at = new Date().toISOString();
-  }
-
-  const { error } = await supabase
-    .from("route_stops")
-    .update(updateData)
-    .eq("id", stopId);
-
-  if (error) {
-    throw new Error(error.message);
+  if (rpcResult.error) {
+    throw new Error(rpcResult.error.message);
   }
 
   revalidateRoutes();
 }
 
 export async function deleteRouteStopAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.delete");
   const stopId = getString(formData, "stopId");
 
   if (!stopId) {
@@ -1268,7 +1248,7 @@ async function updateCanonicalBookingStop(
 }
 
 export async function updateRouteStopDriverAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.assign_driver");
   const stopId = getNullableString(formData, "stopId");
   const driverName = getNullableString(formData, "driverName");
 
@@ -1314,7 +1294,7 @@ export async function updateRouteStopDriverAction(formData: FormData) {
 }
 
 export async function updateRouteStopCompactAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.edit");
   const orderedIdsRaw = getString(formData, "orderedIds");
 
   const deliveryStopId =
@@ -1574,7 +1554,7 @@ export async function updateRouteStopCompactAction(formData: FormData) {
 }
 
 export async function saveRouteOrderAction(formData: FormData) {
-  const supabase = await createClient();
+  const supabase = await requireRoutePermission("routes.reorder");
 
   const orderedIdsRaw = getString(formData, "orderedIds");
   const persistRouteTiming = getBoolean(formData, "persistRouteTiming");
@@ -1828,10 +1808,10 @@ const now = new Date().toISOString();
 }
 
 export async function createOrUpdateRouteDriverAction(formData: FormData) {
-  const supabase = await createClient();
-  await assertStaffPermission(supabase, "settings");
-
   const driverId = getString(formData, "driverId");
+  const { supabase } = await requireAdminPermission(
+    driverId ? "staff.edit" : "staff.create",
+  );
   const name = getString(formData, "name");
   const color = getString(formData, "color") || "#23313f";
   const phone = getNullableString(formData, "phone");
@@ -1868,8 +1848,7 @@ export async function createOrUpdateRouteDriverAction(formData: FormData) {
 }
 
 export async function deleteRouteDriverAction(formData: FormData) {
-  const supabase = await createClient();
-  await assertStaffPermission(supabase, "settings");
+  const { supabase } = await requireAdminPermission("staff.disable");
 
   const driverId = getString(formData, "driverId");
 

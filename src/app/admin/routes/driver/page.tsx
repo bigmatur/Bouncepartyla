@@ -1,4 +1,5 @@
 import { requireAdminUser } from "@/lib/auth/require-admin";
+import { createServiceClient } from "@/lib/supabase/service";
 import DriverRouteApp from "./DriverRouteApp";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 import { getMyStaffTimeDashboard } from "@/lib/staff-time/dashboard";
@@ -84,6 +85,7 @@ export default async function DriverRoutePage({
   const selectedDriver = String(resolvedSearchParams?.driver || "").trim();
 
   const { supabase, access } = await requireAdminUser();
+  const privilegedSupabase = createServiceClient();
 
   if (!access.can("routes.view") && access.role !== "driver") {
     throw new Error("You do not have permission to view routes.");
@@ -144,7 +146,7 @@ export default async function DriverRoutePage({
 
   let driverProfiles: any[] = [];
 
-  const driversResult = await supabase
+  const driversResult = await privilegedSupabase
     .from("route_drivers")
     .select(
       `
@@ -239,7 +241,7 @@ export default async function DriverRoutePage({
   );
 
   function buildStopsRequest(selectClause: string) {
-    let request = supabase
+    let request = privilegedSupabase
       .from("route_stops")
       .select(selectClause)
       .eq("stop_date", selectedDate)

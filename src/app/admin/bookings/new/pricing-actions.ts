@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 import { calculateCanonicalBookingPricing } from "@/lib/booking/canonical-pricing";
 
 function getString(formData: FormData, key: string) {
@@ -23,7 +23,9 @@ function getNullableNumber(formData: FormData, key: string) {
 }
 
 export async function calculateBookingPricingAction(formData: FormData) {
-  const supabase = await createClient();
+  // This action is also used by customer self-service. Pricing configuration
+  // stays server-only and is never exposed through direct browser table reads.
+  const supabase = createServiceClient();
 
   return calculateCanonicalBookingPricing({
     supabase,

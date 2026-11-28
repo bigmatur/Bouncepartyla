@@ -125,6 +125,7 @@ function stopLabel(stop: MobileRouteStop) {
 function isBreakStop(stop: MobileRouteStop) {
   const stopType = String(stop.stop_type || "").toLowerCase();
   const customerName = String(stop.customer_name || "").trim();
+  const subject = String((stop as any).subject || "").trim();
   const itemsSummary = String(stop.items_summary || "").trim();
   const setupNotes = String(stop.setup_notes || "").trim();
   const isBreakLabel = (value: string) =>
