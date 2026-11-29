@@ -28,6 +28,7 @@ const defaultInterfaceOptions = [
 
 const permissionOptions = [
   { key: "dashboard.view", label: "Dashboard view" },
+  { key: "business_intelligence.view", label: "Business Intelligence view" },
   { key: "bookings.view", label: "Bookings view" },
   { key: "bookings.create", label: "Bookings create" },
   { key: "bookings.edit", label: "Bookings edit" },

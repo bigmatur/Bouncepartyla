@@ -16,6 +16,11 @@ async function getLinkedDriverRecord(params: { supabase: any; userId: string; us
     .from("route_drivers")
     .select("id, name, color, phone, account_email, auth_user_id, notes, active, deleted_at")
     .or(`auth_user_id.eq.${userId},account_email.eq.${userEmail}`)
+    .eq("active", true)
+    .is("deleted_at", null)
+    .order("sort_order", { ascending: true })
+    .order("name", { ascending: true })
+    .limit(1)
     .maybeSingle();
 
   if (driverError) {

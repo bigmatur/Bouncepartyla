@@ -355,7 +355,7 @@ function DriverRows({
 export default async function BusinessIntelligencePage({
   searchParams,
 }: PageProps) {
-  const { supabase } = await requireAdminDataPermission("dashboard.view");
+  const { supabase } = await requireAdminDataPermission("business_intelligence.view");
 
   const period = resolveRange(searchParams);
   const selectedTab = String(searchParams?.tab || "overview") as BiTabKey;
