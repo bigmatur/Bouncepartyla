@@ -28,7 +28,7 @@ function formatDate(value: string | null) {
 }
 
 export default async function BusinessIntelligenceMetaAnalyticsPage() {
-  await requireAdminPermission("dashboard.view");
+  await requireAdminPermission("business_intelligence.view");
 
   const integrations = await listIntegrationSummaries();
   const meta = integrations.find((item) => item.provider === "meta");

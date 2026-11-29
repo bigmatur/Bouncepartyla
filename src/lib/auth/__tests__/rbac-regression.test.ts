@@ -117,6 +117,14 @@ test("driver role does not implicitly receive the admin interface", () => {
   assert.deepEqual(interfaces, ["driver"]);
 });
 
+test("business intelligence has an independent permission", () => {
+  const managerPermissions = getBasePermissionsForRoleKey("manager");
+  const driverPermissions = getBasePermissionsForRoleKey("driver");
+
+  assert.equal(managerPermissions.includes("business_intelligence.view"), true);
+  assert.equal(driverPermissions.includes("business_intelligence.view"), false);
+});
+
 test("driver role ignores stale admin defaults and stale DB interface metadata", () => {
   const interfaces = getAvailableInterfacesForAccess({
     role: "driver",

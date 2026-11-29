@@ -16,6 +16,7 @@ export const STAFF_ROLES = SYSTEM_ROLES.filter(
 
 export const SYSTEM_PERMISSIONS = [
   "dashboard.view",
+  "business_intelligence.view",
   "bookings.view",
   "bookings.create",
   "bookings.edit",
@@ -108,6 +109,7 @@ const ROLE_PERMISSION_MAP: Record<AppRole, AppPermission[]> = {
   ) as AppPermission[],
   manager: [
     "dashboard.view",
+    "business_intelligence.view",
     "bookings.view",
     "bookings.create",
     "bookings.edit",

@@ -13,7 +13,7 @@ function percent(value: number) {
 }
 
 export default async function BusinessIntelligenceWebAnalyticsPage() {
-  await requireAdminPermission("dashboard.view");
+  await requireAdminPermission("business_intelligence.view");
 
   const to = new Date();
   to.setHours(0, 0, 0, 0);

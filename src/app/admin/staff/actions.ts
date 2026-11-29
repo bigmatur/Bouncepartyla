@@ -29,6 +29,7 @@ const META_END = "[[/STAFF_META]]";
 
 const permissionKeys = [
   "dashboard.view",
+  "business_intelligence.view",
   "bookings.view",
   "bookings.create",
   "bookings.edit",
