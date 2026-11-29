@@ -1,10 +1,8 @@
-import { redirect } from "next/navigation";
-
+import DriverRoutePage from "@/app/admin/routes/driver/page";
 import {
   requireDriverInterfaceAccess,
   resolveDriverRecordForView,
 } from "@/lib/auth/require-driver";
-import { isStaffRole } from "@/lib/auth/access";
 
 function todayISO() {
   const date = new Date();
@@ -24,13 +22,6 @@ export default async function DriverViewProxyPage(props: {
 
   const { supabase, access, linkedDriverRecord } = await requireDriverInterfaceAccess();
 
-  if (!isStaffRole(access.role) && access.role !== "driver") {
-    const fallbackQuery = new URLSearchParams();
-    fallbackQuery.set("date", selectedDate);
-    fallbackQuery.set("limited", "1");
-    redirect(`/driver?${fallbackQuery.toString()}`);
-  }
-
   const { driverRecord } = await resolveDriverRecordForView({
     supabase,
     access,
@@ -38,9 +29,10 @@ export default async function DriverViewProxyPage(props: {
     requestedDriverName: selectedDriver,
   });
 
-  const query = new URLSearchParams();
-  query.set("date", selectedDate);
-  query.set("driver", String(driverRecord.name || "").trim());
-
-  redirect(`/admin/routes/driver?${query.toString()}`);
+  return DriverRoutePage({
+    searchParams: Promise.resolve({
+      date: selectedDate,
+      driver: String(driverRecord.name || "").trim(),
+    }),
+  });
 }
