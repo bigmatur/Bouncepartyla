@@ -47,21 +47,28 @@ export async function GET(request: Request) {
   const authUserId = String(context.access.user.id || "").trim();
   const result = await context.supabase
     .from("notification_deliveries")
-    .select("id,event_code,subject,rendered_body,booking_id,status,created_at,delivered_at,read_at")
+    .select("id,event_code,subject,rendered_body,booking_id,status,channel,recipient_email,created_at,delivered_at,read_at,error_message")
     .eq("auth_user_id", authUserId)
-    .eq("channel", "in_app")
-    .in("status", ["sent", "delivered"])
+    .in("channel", ["in_app", "email"])
     .order("created_at", { ascending: false })
-    .limit(100);
+    .limit(150);
 
   if (result.error) return errorResponse(400, result.error.message);
 
-  const deliveries = result.data || [];
+  const allDeliveries = result.data || [];
+  const deliveries = allDeliveries
+    .filter((delivery) => delivery.channel === "in_app" && ["sent", "delivered"].includes(String(delivery.status || "")))
+    .slice(0, 100);
+  const emailDeliveries = allDeliveries
+    .filter((delivery) => delivery.channel === "email")
+    .slice(0, 25);
   return NextResponse.json({
     success: true,
     data: {
       unreadCount: deliveries.filter((delivery) => !delivery.read_at).length,
       deliveries,
+      emailDeliveries,
+      emailIssueCount: emailDeliveries.filter((delivery) => ["failed", "error", "suppressed"].includes(String(delivery.status || "").toLowerCase())).length,
     },
   }, { headers: { "Cache-Control": "no-store, max-age=0" } });
 }
