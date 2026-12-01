@@ -1004,6 +1004,34 @@ async function findHighConfidenceDuplicateCustomers(
   return candidates;
 }
 
+async function deleteCustomerBestEffort(params: {
+  supabase: any;
+  customerId: string;
+}) {
+  const customerId = String(
+    params.customerId || "",
+  ).trim();
+
+  if (!customerId) {
+    return;
+  }
+
+  const deleteResult = await params.supabase
+    .from("customers")
+    .delete()
+    .eq("id", customerId);
+
+  if (deleteResult.error) {
+    console.error(
+      "[admin-booking] duplicate customer cleanup failed",
+      {
+        customerId,
+        error: deleteResult.error.message,
+      },
+    );
+  }
+}
+
 async function ensureCustomer({
   existingCustomerId,
   customerFirstName,
@@ -1080,9 +1108,33 @@ async function ensureCustomer({
       duplicateCandidatesForSelection[0]
         ?.id !== existingCustomerId
     ) {
-      throw new Error(
-        `Selected customer is a duplicate record. Select canonical customer (${duplicateCandidatesForSelection[0].id}).`,
-      );
+      const canonicalCustomerId = String(
+        duplicateCandidatesForSelection[0]
+          ?.id || "",
+      ).trim();
+
+      if (!canonicalCustomerId) {
+        throw new Error(
+          "Duplicate customer selection could not be resolved.",
+        );
+      }
+
+      const canonicalUpdateResult = await supabase
+        .from("customers")
+        .update({
+          full_name: fullName,
+          phone: customerPhone,
+          email: customerEmail,
+        })
+        .eq("id", canonicalCustomerId);
+
+      if (canonicalUpdateResult.error) {
+        throw new Error(
+          canonicalUpdateResult.error.message,
+        );
+      }
+
+      return canonicalCustomerId;
     }
 
     const updateResult = await supabase
@@ -1124,8 +1176,16 @@ async function ensureCustomer({
     const preferredCandidate =
       duplicateCandidatesBeforeInsert[0];
 
+    const preferredCustomerId = String(
+      preferredCandidate?.id || "",
+    ).trim();
+
+    if (preferredCustomerId) {
+      return preferredCustomerId;
+    }
+
     throw new Error(
-      `Duplicate customer candidate found (${preferredCandidate.id}). Select an existing customer before creating a booking.`,
+      "Duplicate customer candidate found but could not resolve canonical customer.",
     );
   }
 
@@ -1173,18 +1233,14 @@ async function ensureCustomer({
     canonicalCandidateAfterInsert.id !==
       createdCustomerId
   ) {
-    throw new Error(
-      `Duplicate customer race detected (${canonicalCandidateAfterInsert.id}). Select existing customer before creating a booking.`,
-    );
-  }
+    await deleteCustomerBestEffort({
+      supabase,
+      customerId: createdCustomerId,
+    });
 
-  if (
-    duplicateCandidatesAfterInsert.length >
-    1
-  ) {
-    throw new Error(
-      `Duplicate customer race detected (${createdCustomerId}). Select existing customer before creating a booking.`,
-    );
+    return String(
+      canonicalCandidateAfterInsert.id,
+    ).trim();
   }
 
   return createdCustomer.id as string;
