@@ -7,6 +7,7 @@ import {
   redirect,
 } from "next/navigation";
 
+import { resolveCustomerIdentityContext } from "@/lib/auth/customer-identity";
 import { createClient } from "@/lib/supabase/server";
 
 import type {
@@ -322,6 +323,7 @@ async function overlayAuthoritativeCustomerState(params: {
 
 async function getCustomerBookingDetailsFromTables(params: {
   bookingId: string;
+  expectedCustomerId?: string;
 }) {
   const { bookingId } =
     params;
@@ -335,6 +337,7 @@ async function getCustomerBookingDetailsFromTables(params: {
       .select(
         `
         id,
+        customer_id,
         booking_number,
         status,
         event_date,
@@ -378,6 +381,21 @@ async function getCustomerBookingDetailsFromTables(params: {
   }
 
   if (!bookingResult.data) {
+    return null;
+  }
+
+  const expectedCustomerId = String(
+    params.expectedCustomerId || "",
+  ).trim();
+  const rowCustomerId = String(
+    (bookingResult.data as any).customer_id || "",
+  ).trim();
+
+  if (
+    expectedCustomerId &&
+    rowCustomerId &&
+    rowCustomerId !== expectedCustomerId
+  ) {
     return null;
   }
 
@@ -1139,6 +1157,39 @@ export const getCustomerBookingDetails =
         );
       }
 
+      const identity = await resolveCustomerIdentityContext({
+        supabase,
+        authUserId: user.id,
+      });
+
+      if (identity.state === "conflict") {
+        redirect("/account?identity=conflict");
+      }
+
+      if (identity.state === "none") {
+        redirect(
+          `/account/login?next=${encodeURIComponent(
+            `/account/bookings/${bookingId}`,
+          )}`,
+        );
+      }
+
+      if (identity.state === "customer_only") {
+        const fallback =
+          await getCustomerBookingDetailsFromTables(
+            {
+              bookingId,
+              expectedCustomerId: identity.customerId,
+            },
+          );
+
+        if (!fallback) {
+          notFound();
+        }
+
+        return fallback;
+      }
+
       const {
         data,
         error,
@@ -1169,6 +1220,7 @@ export const getCustomerBookingDetails =
           await getCustomerBookingDetailsFromTables(
             {
               bookingId,
+              expectedCustomerId: identity.customerId,
             },
           );
 
@@ -1189,6 +1241,7 @@ export const getCustomerBookingDetails =
           await getCustomerBookingDetailsFromTables(
             {
               bookingId,
+              expectedCustomerId: identity.customerId,
             },
           );
 

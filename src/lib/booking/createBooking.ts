@@ -80,6 +80,12 @@ function cleanEmail(email?: string) {
   return (email || "").trim().toLowerCase();
 }
 
+const IDENTITY_CONFLICT_PREFIX = "identity_conflict:";
+
+function identityConflict(message: string) {
+  return new Error(`${IDENTITY_CONFLICT_PREFIX} ${message}`);
+}
+
 async function findOrCreateCustomer(params: {
   supabase: SupabaseClient;
   authUserId?: string;
@@ -91,6 +97,59 @@ async function findOrCreateCustomer(params: {
   const authUserId = String(params.authUserId || "").trim();
 
   if (authUserId) {
+    const profileResult = await supabase
+      .from("profiles")
+      .select("customer_id")
+      .eq("auth_user_id", authUserId)
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
+    if (profileResult.error) throw new Error(profileResult.error.message);
+
+    const canonicalProfileCustomerId = String(profileResult.data?.customer_id || "").trim();
+
+    if (canonicalProfileCustomerId) {
+      const canonicalCustomerResult = await supabase
+        .from("customers")
+        .select("id, full_name, phone, email, auth_user_id")
+        .eq("id", canonicalProfileCustomerId)
+        .limit(1)
+        .maybeSingle();
+
+      if (canonicalCustomerResult.error) throw new Error(canonicalCustomerResult.error.message);
+
+      if (!canonicalCustomerResult.data?.id) {
+        throw identityConflict(
+          "profile linkage points to a missing customer record. Contact support.",
+        );
+      }
+
+      const canonicalCustomer = canonicalCustomerResult.data as any;
+      const canonicalAuthUserId = String(canonicalCustomer.auth_user_id || "").trim();
+
+      if (canonicalAuthUserId && canonicalAuthUserId !== authUserId) {
+        throw identityConflict(
+          "profile linkage belongs to a different account. Contact support.",
+        );
+      }
+
+      const canonicalUpdateResult = await supabase
+        .from("customers")
+        .update({
+          full_name: canonicalCustomer.full_name || params.name,
+          phone: canonicalCustomer.phone || params.phone || null,
+          email: canonicalCustomer.email || cleanEmail(params.email) || null,
+          auth_user_id: canonicalAuthUserId || authUserId,
+        })
+        .eq("id", canonicalCustomer.id)
+        .select()
+        .single();
+
+      if (canonicalUpdateResult.error) throw new Error(canonicalUpdateResult.error.message);
+      return canonicalUpdateResult.data;
+    }
+
     const ownCustomerResult = await supabase
       .from("customers")
       .select("id, full_name, phone, email, auth_user_id")
@@ -141,7 +200,7 @@ async function findOrCreateCustomer(params: {
       const existingAuthUserId = String(customer.auth_user_id || "").trim();
 
       if (authUserId && existingAuthUserId && existingAuthUserId !== authUserId) {
-        throw new Error("Customer profile conflict: this email/phone belongs to another account.");
+        throw identityConflict("this email/phone belongs to another account.");
       }
 
       const updateResult = await supabase
@@ -521,6 +580,25 @@ export async function createBooking(params: {
   let customer;
 
   if (input.customerId) {
+    const requestedAuthUserId = String(input.customerAuthUserId || "").trim();
+
+    if (requestedAuthUserId) {
+      const profileResult = await supabase
+        .from("profiles")
+        .select("customer_id")
+        .eq("auth_user_id", requestedAuthUserId)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (profileResult.error) throw new Error(profileResult.error.message);
+
+      const canonicalProfileCustomerId = String(profileResult.data?.customer_id || "").trim();
+      if (canonicalProfileCustomerId && canonicalProfileCustomerId !== input.customerId) {
+        throw identityConflict("requested customer does not match your account linkage.");
+      }
+    }
+
     const existingCustomerResult = await supabase
       .from("customers")
       .select("id, full_name, phone, email, auth_user_id")
@@ -530,7 +608,6 @@ export async function createBooking(params: {
     if (existingCustomerResult.error) throw new Error(existingCustomerResult.error.message);
 
     const existingCustomer = existingCustomerResult.data as any | null;
-    const requestedAuthUserId = String(input.customerAuthUserId || "").trim();
     const existingAuthUserId = String(existingCustomer?.auth_user_id || "").trim();
 
     if (existingCustomer && (!requestedAuthUserId || !existingAuthUserId || existingAuthUserId === requestedAuthUserId)) {
