@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import CustomerShell from "@/components/account/CustomerShell";
 import { getUnifiedAccess } from "@/lib/auth/access";
+import { resolveCustomerIdentityContext } from "@/lib/auth/customer-identity";
 import {
   customerDisplayStatusLabel,
   resolveCustomerDisplayStatus,
@@ -215,6 +216,35 @@ function CustomerPreviewEmptyState({
             Back to admin
           </Link>
         </div>
+      </section>
+    </main>
+  );
+}
+
+function CustomerIdentityConflictState({
+  userEmail,
+}: {
+  userEmail: string;
+}) {
+  return (
+    <main className="mx-auto w-full max-w-4xl px-5 py-10">
+      <section className="rounded-[30px] border border-red-200 bg-white p-8 shadow-[0_20px_60px_rgba(0,0,0,0.05)] sm:p-10">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-red-500">
+          Customer interface
+        </p>
+
+        <h1 className="mt-3 text-3xl font-semibold tracking-[-0.04em] sm:text-4xl">
+          Account linkage needs review
+        </h1>
+
+        <p className="mt-3 text-sm leading-6 text-black/60">
+          We could not safely resolve your customer account linkage. For your security,
+          booking access is temporarily blocked until support confirms the account mapping.
+        </p>
+
+        <p className="mt-2 text-xs text-black/45">
+          Signed in as {userEmail}.
+        </p>
       </section>
     </main>
   );
@@ -559,34 +589,20 @@ export default async function AccountPage({
     );
   }
 
-  const { data: profileRows, error: profileError } = await supabase.rpc(
-    "get_my_customer_profile"
-  );
+  const identity = await resolveCustomerIdentityContext({
+    supabase,
+    authUserId: user.id,
+  });
 
-  if (profileError) {
-    console.error(
-      "Customer profile error:",
-      profileError.message,
+  if (identity.state === "conflict") {
+    return (
+      <CustomerIdentityConflictState
+        userEmail={userEmail}
+      />
     );
-
-    if (canPreviewCustomer) {
-      return (
-        <CustomerPreviewEmptyState
-          userEmail={userEmail}
-          reason="Customer profile RPC did not return data for this user."
-        />
-      );
-    }
-
-    redirect("/account/login");
   }
 
-  const profile =
-    (profileRows?.[0] as
-      | CustomerProfile
-      | undefined) || null;
-
-  if (!profile) {
+  if (identity.state === "none") {
     if (canPreviewCustomer) {
       return (
         <CustomerPreviewEmptyState
@@ -599,62 +615,86 @@ export default async function AccountPage({
     redirect("/account/login");
   }
 
-  let bookings: CustomerBooking[] = [];
+  let profile: CustomerProfile | null = null;
 
-  const directBookingsResult = await supabase
-    .from("bookings")
-    .select(
-      `
-      id,
-      booking_number,
-      status,
-      booking_source,
-      customer_approval_state,
-      customer_approval_revision,
-      customer_approval_expires_at,
-      event_date,
-      event_start_time,
-      event_end_time,
-      setup_city,
-      setup_state,
-      setup_zip,
-      total_amount,
-      amount_paid,
-      balance_due,
-      payment_status,
-      contract_status,
-      delivery_status,
-      pickup_status,
-      created_at
-      `
-    )
-    .order("event_date", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(200);
-
-  if (!directBookingsResult.error) {
-    bookings = (directBookingsResult.data || []) as CustomerBooking[];
-
-    // In some RLS states direct table reads can silently return 0 rows.
-    // RPC may still resolve the current customer's bookings correctly.
-    if (bookings.length === 0) {
-      const rpcBookingsResult = await supabase.rpc("get_my_bookings");
-
-      if (!rpcBookingsResult.error) {
-        bookings = (rpcBookingsResult.data as CustomerBooking[] | null) || [];
-      } else {
-        console.error(
-          "Customer bookings RPC fallback error:",
-          rpcBookingsResult.error.message,
-        );
-      }
-    }
-  } else {
-    console.error(
-      "Customer bookings direct query error:",
-      directBookingsResult.error.message,
+  if (
+    identity.state === "consistent" ||
+    identity.state === "profile_only"
+  ) {
+    const {
+      data: profileRows,
+      error: profileError,
+    } = await supabase.rpc(
+      "get_my_customer_profile"
     );
 
+    if (profileError) {
+      console.error(
+        "Customer profile error:",
+        profileError.message,
+      );
+    }
+
+    profile =
+      (profileRows?.[0] as
+        | CustomerProfile
+        | undefined) || null;
+  }
+
+  if (!profile) {
+    const customerProfileFallbackResult = await supabase
+      .from("customers")
+      .select(
+        "id,full_name,first_name,last_name,email,phone",
+      )
+      .eq("id", identity.customerId)
+      .maybeSingle();
+
+    if (customerProfileFallbackResult.error) {
+      console.error(
+        "Customer profile fallback error:",
+        customerProfileFallbackResult.error.message,
+      );
+    } else if (customerProfileFallbackResult.data) {
+      const row = customerProfileFallbackResult.data as any;
+      profile = {
+        customer_id: String(row.id),
+        full_name: row.full_name ? String(row.full_name) : null,
+        first_name: row.first_name ? String(row.first_name) : null,
+        last_name: row.last_name ? String(row.last_name) : null,
+        email: row.email ? String(row.email) : null,
+        phone: row.phone ? String(row.phone) : null,
+      };
+    }
+  }
+
+  if (!profile) {
+    redirect("/account/login");
+  }
+
+  let bookings: CustomerBooking[] = [];
+  if (
+    identity.state === "customer_only"
+  ) {
+    const customerBookingsResult = await supabase
+      .from("bookings")
+      .select(
+        "id,booking_number,status,booking_source,customer_approval_state,customer_approval_revision,customer_approval_expires_at,event_date,event_start_time,event_end_time,setup_city,setup_state,setup_zip,total_amount,amount_paid,balance_due,payment_status,contract_status,delivery_status,pickup_status,created_at",
+      )
+      .eq("customer_id", identity.customerId)
+      .order("event_date", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (customerBookingsResult.error) {
+      console.error(
+        "Customer bookings table error:",
+        customerBookingsResult.error.message,
+      );
+    } else {
+      bookings =
+        (customerBookingsResult.data as CustomerBooking[] | null) || [];
+    }
+  } else {
     const rpcBookingsResult = await supabase.rpc("get_my_bookings");
 
     if (rpcBookingsResult.error) {
@@ -663,7 +703,8 @@ export default async function AccountPage({
         rpcBookingsResult.error.message,
       );
     } else {
-      bookings = (rpcBookingsResult.data as CustomerBooking[] | null) || [];
+      bookings =
+        (rpcBookingsResult.data as CustomerBooking[] | null) || [];
     }
   }
 
