@@ -77,6 +77,9 @@ export async function GET(request: Request) {
   const auth = await authenticate(request);
   if ("response" in auth) return auth.response;
 
+  const canViewFinancials = auth.access.can("bookings.view_financials");
+  const canViewPayments = auth.access.can("payments.view");
+
   const { from, to } = todayBounds();
 
   const [bookingsResult, paymentsResult, routeStopsResult, inventoryResult] = await Promise.all([
@@ -87,7 +90,7 @@ export async function GET(request: Request) {
       .lt("event_date", to)
       .order("event_date", { ascending: true })
       .limit(100),
-    auth.access.can("payments.view")
+    canViewPayments
       ? auth.service
           .from("payments")
           .select("id, booking_id, amount, status, method, paid_at, created_at")
@@ -123,16 +126,22 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: inventoryResult.error.message }, { status: 400 });
   }
 
+  const redactedBookings = (bookingsResult.data || []).map((booking: any) => ({
+    ...booking,
+    total_amount: canViewFinancials ? booking.total_amount : null,
+    balance_due: canViewFinancials ? booking.balance_due : null,
+  }));
+
   return NextResponse.json({
     success: true,
     data: {
-      bookings: bookingsResult.data || [],
+      bookings: redactedBookings,
       payments: paymentsResult.data || [],
       routeStops: routeStopsResult?.data || [],
       inventoryUnits: inventoryResult?.data || [],
       permissions: {
-        canViewFinancials: auth.access.can("bookings.view_financials"),
-        canViewPayments: auth.access.can("payments.view"),
+        canViewFinancials,
+        canViewPayments,
       },
     },
   });

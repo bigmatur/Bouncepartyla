@@ -14,6 +14,16 @@ function forbidden(message = "Access denied") {
   return NextResponse.json({ success: false, error: message }, { status: 403 });
 }
 
+function isMissingColumnError(error: any) {
+  const code = String(error?.code || "").toLowerCase();
+  const message = String(error?.message || "").toLowerCase();
+
+  return (
+    code === "42703" ||
+    message.includes("does not exist")
+  );
+}
+
 async function authenticate(request: Request) {
   const authHeader = String(request.headers.get("authorization") || "").trim();
   const token = authHeader.startsWith("Bearer ")
@@ -109,7 +119,36 @@ export async function GET(request: Request) {
     );
   }
 
-  const result = await customersQuery;
+  let result: any = await customersQuery;
+
+  if (result.error && isMissingColumnError(result.error)) {
+    let fallbackQuery = auth.service
+      .from("customers")
+      .select(`
+        id,
+        full_name,
+        email,
+        phone,
+        bookings (
+          id,
+          booking_number,
+          event_date,
+          total_amount,
+          balance_due,
+          setup_city
+        )
+      `)
+      .order("full_name", { ascending: true })
+      .limit(500);
+
+    if (query.length > 0) {
+      fallbackQuery = fallbackQuery.or(
+        `full_name.ilike.%${query}%,email.ilike.%${query}%,phone.ilike.%${query}%`,
+      );
+    }
+
+    result = await fallbackQuery;
+  }
 
   if (result.error) {
     return NextResponse.json({ success: false, error: result.error.message }, { status: 400 });
