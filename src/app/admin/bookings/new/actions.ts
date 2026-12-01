@@ -861,6 +861,149 @@ async function validateBookingTimePolicy(params: {
   }
 }
 
+function normalizeCustomerNameForMatch(
+  value: string,
+) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function normalizeCustomerEmailForMatch(
+  value: string,
+) {
+  return String(value || "")
+    .trim()
+    .toLowerCase();
+}
+
+function normalizeCustomerPhoneForMatch(
+  value: string,
+) {
+  return String(value || "").replace(
+    /\D/g,
+    "",
+  );
+}
+
+type DuplicateCustomerCandidate = {
+  id: string;
+  full_name: string | null;
+  phone: string | null;
+  email: string | null;
+  auth_user_id: string | null;
+  created_at: string | null;
+};
+
+async function findHighConfidenceDuplicateCustomers(
+  params: {
+    supabase: any;
+    fullName: string;
+    customerPhone: string;
+    customerEmail: string;
+  },
+) {
+  const normalizedEmail =
+    normalizeCustomerEmailForMatch(
+      params.customerEmail,
+    );
+  const normalizedPhone =
+    normalizeCustomerPhoneForMatch(
+      params.customerPhone,
+    );
+  const normalizedName =
+    normalizeCustomerNameForMatch(
+      params.fullName,
+    );
+
+  if (
+    !normalizedEmail ||
+    !normalizedPhone
+  ) {
+    return [] as DuplicateCustomerCandidate[];
+  }
+
+  const { data, error } = await params.supabase
+    .from("customers")
+    .select(
+      "id, full_name, phone, email, auth_user_id, created_at",
+    )
+    .ilike("email", normalizedEmail)
+    .limit(25);
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  const candidates = (
+    (data || []) as DuplicateCustomerCandidate[]
+  )
+    .filter((row) => {
+      const rowEmail =
+        normalizeCustomerEmailForMatch(
+          row.email || "",
+        );
+      const rowPhone =
+        normalizeCustomerPhoneForMatch(
+          row.phone || "",
+        );
+      const rowName =
+        normalizeCustomerNameForMatch(
+          row.full_name || "",
+        );
+
+      if (
+        rowEmail !== normalizedEmail ||
+        rowPhone !== normalizedPhone
+      ) {
+        return false;
+      }
+
+      if (!normalizedName || !rowName) {
+        return true;
+      }
+
+      return rowName === normalizedName;
+    })
+    .sort((a, b) => {
+      const aCreated = Date.parse(
+        String(a.created_at || ""),
+      );
+      const bCreated = Date.parse(
+        String(b.created_at || ""),
+      );
+
+      if (
+        Number.isFinite(aCreated) &&
+        Number.isFinite(bCreated) &&
+        aCreated !== bCreated
+      ) {
+        return aCreated - bCreated;
+      }
+
+      if (
+        Number.isFinite(aCreated) &&
+        !Number.isFinite(bCreated)
+      ) {
+        return -1;
+      }
+
+      if (
+        !Number.isFinite(aCreated) &&
+        Number.isFinite(bCreated)
+      ) {
+        return 1;
+      }
+
+      return String(a.id).localeCompare(
+        String(b.id),
+      );
+    });
+
+  return candidates;
+}
+
 async function ensureCustomer({
   existingCustomerId,
   customerFirstName,
@@ -888,7 +1031,9 @@ async function ensureCustomer({
   if (existingCustomerId) {
     const { data: customer, error } = await supabase
       .from("customers")
-      .select("id")
+      .select(
+        "id,full_name,phone,email,auth_user_id,created_at",
+      )
       .eq("id", existingCustomerId)
       .maybeSingle();
 
@@ -899,6 +1044,44 @@ async function ensureCustomer({
     if (!customer?.id) {
       throw new Error(
         "Selected customer was not found.",
+      );
+    }
+
+    const selectedCustomer =
+      customer as DuplicateCustomerCandidate;
+
+    const duplicateCandidatesForSelection =
+      await findHighConfidenceDuplicateCustomers(
+        {
+          supabase,
+          fullName:
+            String(
+              selectedCustomer.full_name ||
+                fullName,
+            ) || fullName,
+          customerPhone:
+            customerPhone ||
+            String(
+              selectedCustomer.phone ||
+                "",
+            ),
+          customerEmail:
+            customerEmail ||
+            String(
+              selectedCustomer.email ||
+                "",
+            ),
+        },
+      );
+
+    if (
+      duplicateCandidatesForSelection.length >
+        1 &&
+      duplicateCandidatesForSelection[0]
+        ?.id !== existingCustomerId
+    ) {
+      throw new Error(
+        `Selected customer is a duplicate record. Select canonical customer (${duplicateCandidatesForSelection[0].id}).`,
       );
     }
 
@@ -924,6 +1107,28 @@ async function ensureCustomer({
     );
   }
 
+  const duplicateCandidatesBeforeInsert =
+    await findHighConfidenceDuplicateCustomers(
+      {
+        supabase,
+        fullName,
+        customerPhone,
+        customerEmail,
+      },
+    );
+
+  if (
+    duplicateCandidatesBeforeInsert.length >
+    0
+  ) {
+    const preferredCandidate =
+      duplicateCandidatesBeforeInsert[0];
+
+    throw new Error(
+      `Duplicate customer candidate found (${preferredCandidate.id}). Select an existing customer before creating a booking.`,
+    );
+  }
+
   const {
     data: createdCustomer,
     error,
@@ -939,6 +1144,47 @@ async function ensureCustomer({
 
   if (error) {
     throw new Error(error.message);
+  }
+
+  const duplicateCandidatesAfterInsert =
+    await findHighConfidenceDuplicateCustomers(
+      {
+        supabase,
+        fullName,
+        customerPhone,
+        customerEmail,
+      },
+    );
+
+  const canonicalCandidateAfterInsert =
+    duplicateCandidatesAfterInsert[0];
+  const createdCustomerId = String(
+    createdCustomer.id || "",
+  ).trim();
+
+  if (!createdCustomerId) {
+    throw new Error(
+      "Customer creation returned empty id.",
+    );
+  }
+
+  if (
+    canonicalCandidateAfterInsert?.id &&
+    canonicalCandidateAfterInsert.id !==
+      createdCustomerId
+  ) {
+    throw new Error(
+      `Duplicate customer race detected (${canonicalCandidateAfterInsert.id}). Select existing customer before creating a booking.`,
+    );
+  }
+
+  if (
+    duplicateCandidatesAfterInsert.length >
+    1
+  ) {
+    throw new Error(
+      `Duplicate customer race detected (${createdCustomerId}). Select existing customer before creating a booking.`,
+    );
   }
 
   return createdCustomer.id as string;
