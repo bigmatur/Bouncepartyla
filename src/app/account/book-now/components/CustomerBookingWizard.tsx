@@ -5,7 +5,7 @@ import {
   createCustomerBookingAction,
   preflightCustomerBookingApprovalAction,
 } from "../actions";
-import { checkBookingItemAvailabilityAction } from "@/lib/booking/check-booking-item-availability";
+import { checkCustomerBookingItemAvailabilityAction } from "@/lib/booking/check-booking-item-availability";
 import { calculateBookingPricingAction } from "@/app/admin/bookings/new/pricing-actions";
 import { verifyDiscountPasswordAction } from "@/app/admin/settings/actions";
 import GoogleAddressInput from "@/components/admin/GoogleAddressInput";
@@ -1658,7 +1658,7 @@ export default function NewBookingWizard({
         );
       });
 
-      const result = await checkBookingItemAvailabilityAction(formData);
+      const result = await checkCustomerBookingItemAvailabilityAction(formData);
 
       const state: ProductAvailabilityState = {
         checked: true,

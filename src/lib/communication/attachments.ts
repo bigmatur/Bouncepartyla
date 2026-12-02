@@ -61,7 +61,11 @@ export function validateCrmAttachmentFile(file: File) {
     );
   }
 
-  if (!ALLOWED_MIME_TYPES.has(file.type)) {
+  if (
+    !isAllowedCrmAttachmentMimeType(
+      file.type,
+    )
+  ) {
     throw new Error(
       `${file.name || "Attachment"} has an unsupported file type. Use JPG, PNG, WEBP, or PDF.`,
     );
