@@ -18,6 +18,8 @@ export const metadata: Metadata = {
   },
 };
 
+export const dynamic = "force-dynamic";
+
 const homepageStructuredData = {
   "@context": "https://schema.org",
   "@graph": [
