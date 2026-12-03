@@ -59,7 +59,11 @@ export default async function CustomerBookingDetailsPage({
     redirect(`/account/login?next=${encodeURIComponent(`/account/bookings/${bookingId}`)}`);
   }
 
-  if (!access.isActive || (access.role !== "customer" && !access.can("preview.customer"))) {
+  // Normal customer access is authorized by getCustomerBookingDetails(),
+  // which resolves the signed-in customer's canonical identity and verifies
+  // ownership of this exact booking. Do not reject that flow only because a
+  // stale or partially migrated profile role could not be resolved here.
+  if (isAdminPreview && (!access.isActive || !access.can("preview.customer"))) {
     redirect("/unauthorized");
   }
 

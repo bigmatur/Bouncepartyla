@@ -102,6 +102,7 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const eventDate = String(searchParams.get("eventDate") || "").trim();
+  const bookingId = String(searchParams.get("bookingId") || "").trim();
 
   let query = auth.service
     .from("bookings")
@@ -151,7 +152,9 @@ export async function GET(request: Request) {
     .order("created_at", { ascending: false })
     .limit(300);
 
-  if (eventDate) {
+  if (bookingId) {
+    query = query.eq("id", bookingId);
+  } else if (eventDate) {
     query = query.eq("event_date", eventDate);
   }
 
