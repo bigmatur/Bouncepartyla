@@ -17,57 +17,43 @@ export async function requireCustomerAccess() {
 
   const canPreviewCustomer = access.role !== "customer" && access.can("preview.customer");
 
-  // A small number of migrated customer accounts have a valid, owned customer
-  // record even when the legacy profile lookup does not resolve a role on a
-  // Server Action request. Page loads already recover these accounts through
-  // the canonical customer identity resolver; use the same ownership-backed
-  // fallback here so form submissions do not redirect an authenticated
-  // customer to /unauthorized.
-  let canonicalCustomerId = access.role === "customer" ? access.customerId : null;
+  // Resolve the verified auth user through the service client for every
+  // customer request. Server Actions can occasionally receive a valid auth
+  // session while the parallel RLS profile read in getUnifiedAccess() returns
+  // an incomplete legacy result. The canonical resolver requires an active
+  // customer profile for these two accepted states and rejects conflicting or
+  // unrelated links.
+  const identity = await resolveCustomerIdentityContext({
+    supabase: createServiceClient(),
+    authUserId: access.user.id,
+  });
+  const hasVerifiedActiveCustomer =
+    identity.state === "consistent" || identity.state === "profile_only";
+  const canonicalCustomerId = hasVerifiedActiveCustomer
+    ? identity.customerId
+    : access.role === "customer" && access.isActive
+      ? access.customerId
+      : null;
 
   if (
-    access.role !== "customer" &&
-    !canPreviewCustomer &&
-    access.user?.id
-  ) {
-    // `getUser()` above verifies the caller's session. Resolve only that
-    // verified user id through the server client so a Server Action cannot be
-    // denied when its subsequent RLS reads temporarily lose the customer
-    // profile and fall back to an inactive legacy staff/driver role. The
-    // resolver still requires an owned customer identity and rejects
-    // conflicting links, so legacy staff activity must not short-circuit this
-    // ownership check.
-    const identity = await resolveCustomerIdentityContext({
-      supabase: createServiceClient(),
-      authUserId: access.user.id,
-    });
-
-    if (
-      identity.state === "consistent" ||
-      identity.state === "profile_only" ||
-      identity.state === "customer_only"
-    ) {
-      canonicalCustomerId = identity.customerId;
-    }
-  }
-
-  const inactiveCustomerRole =
-    access.role === "customer" && !access.isActive;
-  const inactiveCustomerPreview = canPreviewCustomer && !access.isActive;
-
-  if (
-    inactiveCustomerRole ||
-    inactiveCustomerPreview ||
-    (access.role !== "customer" &&
-      !canPreviewCustomer &&
-      !canonicalCustomerId)
+    (!hasVerifiedActiveCustomer && !canPreviewCustomer) ||
+    (canPreviewCustomer && !access.isActive)
   ) {
     redirect("/unauthorized");
   }
 
+  const effectiveAccess = hasVerifiedActiveCustomer
+    ? {
+        ...access,
+        role: "customer" as const,
+        isActive: true,
+        customerId: canonicalCustomerId,
+      }
+    : access;
+
   return {
     supabase,
-    access,
+    access: effectiveAccess,
     canPreviewCustomer,
     customerId: canonicalCustomerId,
   };

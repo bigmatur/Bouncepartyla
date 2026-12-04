@@ -698,17 +698,20 @@ test("customer booking submission keeps identity fallback server-verified", () =
   );
   assert.match(
     guard,
-    /access\.role !== "customer" &&\s*!canPreviewCustomer &&\s*access\.user\?\.id/,
+    /const hasVerifiedActiveCustomer =\s*identity\.state === "consistent" \|\| identity\.state === "profile_only"/,
   );
   assert.doesNotMatch(
     guard,
-    /!canPreviewCustomer &&\s*access\.isActive &&\s*access\.user\?\.id/,
+    /identity\.state === "customer_only"/,
   );
   assert.match(
     guard,
-    /inactiveCustomerRole[\s\S]*inactiveCustomerPreview[\s\S]*!canonicalCustomerId/,
+    /!hasVerifiedActiveCustomer && !canPreviewCustomer/,
   );
-  assert.match(guard, /identity\.state === "conflict"|canonicalCustomerId = identity\.customerId/);
+  assert.match(
+    guard,
+    /role: "customer" as const,[\s\S]*isActive: true,[\s\S]*customerId: canonicalCustomerId/,
+  );
   assert.match(
     action,
     /const \{ supabase, access, customerId \} = await requireCustomerAccess\(\)/,
