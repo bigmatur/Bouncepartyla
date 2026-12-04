@@ -680,3 +680,29 @@ test("booking creation time validation uses the authorized server boundary", () 
     /async function validateBookingTimePolicy[\s\S]*?const supabase = createServiceClient\(\)[\s\S]*?warehouse_working_hour_exceptions[\s\S]*?warehouse_working_hours/,
   );
 });
+
+test("customer booking submission keeps identity fallback server-verified", () => {
+  const guard = fs.readFileSync(
+    path.resolve(process.cwd(), "src/lib/auth/require-customer.ts"),
+    "utf8",
+  );
+  const action = fs.readFileSync(
+    path.resolve(process.cwd(), "src/app/account/book-now/actions.ts"),
+    "utf8",
+  );
+
+  assert.match(guard, /if \(!access\.user\) \{\s*redirect\("\/account\/login"\)/);
+  assert.match(
+    guard,
+    /resolveCustomerIdentityContext\(\{\s*supabase: createServiceClient\(\),\s*authUserId: access\.user\.id/,
+  );
+  assert.match(guard, /identity\.state === "conflict"|canonicalCustomerId = identity\.customerId/);
+  assert.match(
+    action,
+    /const \{ supabase, access, customerId \} = await requireCustomerAccess\(\)/,
+  );
+  assert.match(
+    action,
+    /let safeExistingCustomerId = String\(customerId \|\| ""\)\.trim\(\)/,
+  );
+});

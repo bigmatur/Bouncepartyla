@@ -424,7 +424,7 @@ export async function preflightCustomerBookingApprovalAction(
   };
 }
 export async function createCustomerBookingAction(formData: FormData) {
-  const { supabase, access } = await requireCustomerAccess();
+  const { supabase, access, customerId } = await requireCustomerAccess();
 
   const indexedBookingItems = parseCustomerBookingItems(formData);
   const firstIndexedItem = indexedBookingItems[0];
@@ -497,9 +497,9 @@ export async function createCustomerBookingAction(formData: FormData) {
   );
   const contractRenderedHtml = getString(formData, "contractRenderedHtml");
 
-  let safeExistingCustomerId = "";
+  let safeExistingCustomerId = String(customerId || "").trim();
 
-  if (access.user?.id) {
+  if (!safeExistingCustomerId && access.user?.id) {
     const ownCustomerLookup = await supabase
       .from("customers")
       .select("id")
