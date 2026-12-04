@@ -25,12 +25,17 @@ export async function requireCustomerAccess() {
   // customer to /unauthorized.
   let canonicalCustomerId = access.role === "customer" ? access.customerId : null;
 
-  if (access.role === null && access.isActive && access.user?.id) {
+  if (
+    access.role !== "customer" &&
+    !canPreviewCustomer &&
+    access.isActive &&
+    access.user?.id
+  ) {
     // `getUser()` above verifies the caller's session. Resolve only that
     // verified user id through the server client so a Server Action cannot be
-    // denied when its subsequent RLS reads temporarily lose the session
-    // context. The resolver still requires an active customer profile or an
-    // owned customer record and rejects conflicting links.
+    // denied when its subsequent RLS reads temporarily lose the customer
+    // profile and fall back to a legacy staff/driver role. The resolver still
+    // requires an owned customer identity and rejects conflicting links.
     const identity = await resolveCustomerIdentityContext({
       supabase: createServiceClient(),
       authUserId: access.user.id,

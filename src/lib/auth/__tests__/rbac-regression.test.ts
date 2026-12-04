@@ -696,6 +696,10 @@ test("customer booking submission keeps identity fallback server-verified", () =
     guard,
     /resolveCustomerIdentityContext\(\{\s*supabase: createServiceClient\(\),\s*authUserId: access\.user\.id/,
   );
+  assert.match(
+    guard,
+    /access\.role !== "customer" &&\s*!canPreviewCustomer &&\s*access\.isActive/,
+  );
   assert.match(guard, /identity\.state === "conflict"|canonicalCustomerId = identity\.customerId/);
   assert.match(
     action,
