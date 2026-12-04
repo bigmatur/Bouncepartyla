@@ -698,7 +698,15 @@ test("customer booking submission keeps identity fallback server-verified", () =
   );
   assert.match(
     guard,
-    /access\.role !== "customer" &&\s*!canPreviewCustomer &&\s*access\.isActive/,
+    /access\.role !== "customer" &&\s*!canPreviewCustomer &&\s*access\.user\?\.id/,
+  );
+  assert.doesNotMatch(
+    guard,
+    /!canPreviewCustomer &&\s*access\.isActive &&\s*access\.user\?\.id/,
+  );
+  assert.match(
+    guard,
+    /inactiveCustomerRole[\s\S]*inactiveCustomerPreview[\s\S]*!canonicalCustomerId/,
   );
   assert.match(guard, /identity\.state === "conflict"|canonicalCustomerId = identity\.customerId/);
   assert.match(

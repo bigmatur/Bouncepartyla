@@ -28,14 +28,15 @@ export async function requireCustomerAccess() {
   if (
     access.role !== "customer" &&
     !canPreviewCustomer &&
-    access.isActive &&
     access.user?.id
   ) {
     // `getUser()` above verifies the caller's session. Resolve only that
     // verified user id through the server client so a Server Action cannot be
     // denied when its subsequent RLS reads temporarily lose the customer
-    // profile and fall back to a legacy staff/driver role. The resolver still
-    // requires an owned customer identity and rejects conflicting links.
+    // profile and fall back to an inactive legacy staff/driver role. The
+    // resolver still requires an owned customer identity and rejects
+    // conflicting links, so legacy staff activity must not short-circuit this
+    // ownership check.
     const identity = await resolveCustomerIdentityContext({
       supabase: createServiceClient(),
       authUserId: access.user.id,
@@ -50,8 +51,13 @@ export async function requireCustomerAccess() {
     }
   }
 
+  const inactiveCustomerRole =
+    access.role === "customer" && !access.isActive;
+  const inactiveCustomerPreview = canPreviewCustomer && !access.isActive;
+
   if (
-    !access.isActive ||
+    inactiveCustomerRole ||
+    inactiveCustomerPreview ||
     (access.role !== "customer" &&
       !canPreviewCustomer &&
       !canonicalCustomerId)
