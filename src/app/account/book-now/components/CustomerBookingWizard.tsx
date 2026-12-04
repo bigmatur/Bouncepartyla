@@ -4127,6 +4127,92 @@ export default function NewBookingWizard({
                                             )}
                                           </div>
 
+                                          <div className="p-3">
+                                            <div className="line-clamp-2 text-sm font-semibold text-[#1f1e1b]">
+                                              {option.name}
+                                            </div>
+
+                                            {option.description && (
+                                              <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-[#6c6258]">
+                                                {option.description}
+                                              </p>
+                                            )}
+
+                                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                              <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#9a723e] ring-1 ring-[#eee5d9]">
+                                                {option.priceDelta > 0
+                                                  ? `+ ${money(option.priceDelta)}`
+                                                  : "Included"}
+                                              </span>
+
+                                              {option.trackInventory &&
+                                                (optionChecking ? (
+                                                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                                                    Checking availability…
+                                                  </span>
+                                                ) : optionUnavailable ? (
+                                                  <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-[11px] font-semibold text-red-700 ring-1 ring-red-200">
+                                                    Unavailable
+                                                  </span>
+                                                ) : (
+                                                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                                    Available
+                                                  </span>
+                                                ))}
+                                            </div>
+
+                                            {isMultiple && selected && (
+                                              <div
+                                                className="mt-3 flex items-center justify-between rounded-xl bg-white p-1.5 ring-1 ring-[#e7ddd0]"
+                                                onClick={(event) =>
+                                                  event.stopPropagation()
+                                                }
+                                              >
+                                                <button
+                                                  type="button"
+                                                  aria-label={`Remove one ${option.name}`}
+                                                  onClick={() =>
+                                                    setMultipleModifierQuantity({
+                                                      productId:
+                                                        selectedProduct.productId,
+                                                      groupId: currentGroup.id,
+                                                      optionId: option.id,
+                                                      quantity:
+                                                        selectedQuantity - 1,
+                                                    })
+                                                  }
+                                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d8cec0] bg-white text-lg font-semibold text-[#2b2a28] hover:bg-[#faf8f5]"
+                                                >
+                                                  −
+                                                </button>
+                                                <span className="min-w-10 text-center text-sm font-semibold text-[#1f1e1b]">
+                                                  {selectedQuantity}
+                                                </span>
+                                                <button
+                                                  type="button"
+                                                  aria-label={`Add one ${option.name}`}
+                                                  disabled={
+                                                    selectedQuantity >=
+                                                    optionMaximum
+                                                  }
+                                                  onClick={() =>
+                                                    setMultipleModifierQuantity({
+                                                      productId:
+                                                        selectedProduct.productId,
+                                                      groupId: currentGroup.id,
+                                                      optionId: option.id,
+                                                      quantity:
+                                                        selectedQuantity + 1,
+                                                    })
+                                                  }
+                                                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d8cec0] bg-white text-lg font-semibold text-[#2b2a28] hover:bg-[#faf8f5] disabled:cursor-not-allowed disabled:opacity-40"
+                                                >
+                                                  +
+                                                </button>
+                                              </div>
+                                            )}
+                                          </div>
+
                                           {selected && !optionUnavailable && (
                                             <span className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full bg-[#c9964f] text-base font-bold text-white shadow-md">
                                               ✓
@@ -4139,62 +4225,6 @@ export default function NewBookingWizard({
                                             </span>
                                           )}
 
-                                          {isMultiple && selected && (
-                                            <div
-                                              className="absolute bottom-3 left-3 right-3 flex items-center justify-between rounded-xl bg-white/95 p-1.5 shadow-sm ring-1 ring-[#e7ddd0]"
-                                              onClick={(event) =>
-                                                event.stopPropagation()
-                                              }
-                                            >
-                                              <button
-                                                type="button"
-                                                aria-label={`Remove one ${option.name}`}
-                                                onClick={() =>
-                                                  setMultipleModifierQuantity(
-                                                    {
-                                                      productId:
-                                                        selectedProduct.productId,
-                                                      groupId:
-                                                        currentGroup.id,
-                                                      optionId: option.id,
-                                                      quantity:
-                                                        selectedQuantity - 1,
-                                                    },
-                                                  )
-                                                }
-                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d8cec0] bg-white text-lg font-semibold text-[#2b2a28] hover:bg-[#faf8f5]"
-                                              >
-                                                −
-                                              </button>
-                                              <span className="min-w-10 text-center text-sm font-semibold text-[#1f1e1b]">
-                                                {selectedQuantity}
-                                              </span>
-                                              <button
-                                                type="button"
-                                                aria-label={`Add one ${option.name}`}
-                                                disabled={
-                                                  selectedQuantity >=
-                                                  optionMaximum
-                                                }
-                                                onClick={() =>
-                                                  setMultipleModifierQuantity(
-                                                    {
-                                                      productId:
-                                                        selectedProduct.productId,
-                                                      groupId:
-                                                        currentGroup.id,
-                                                      optionId: option.id,
-                                                      quantity:
-                                                        selectedQuantity + 1,
-                                                    },
-                                                  )
-                                                }
-                                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#d8cec0] bg-white text-lg font-semibold text-[#2b2a28] hover:bg-[#faf8f5] disabled:cursor-not-allowed disabled:opacity-40"
-                                              >
-                                                +
-                                              </button>
-                                            </div>
-                                          )}
                                         </div>
                                       );
                                     })}
