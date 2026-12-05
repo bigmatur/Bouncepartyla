@@ -698,15 +698,11 @@ test("customer booking submission keeps identity fallback server-verified", () =
   );
   assert.match(
     guard,
-    /const hasVerifiedActiveCustomer =\s*identity\.state === "consistent" \|\| identity\.state === "profile_only"/,
-  );
-  assert.doesNotMatch(
-    guard,
-    /identity\.state === "customer_only"/,
+    /const hasVerifiedCustomerIdentity =\s*identity\.state === "consistent" \|\|\s*identity\.state === "profile_only" \|\|\s*identity\.state === "customer_only"/,
   );
   assert.match(
     guard,
-    /!hasVerifiedActiveCustomer && !canPreviewCustomer/,
+    /!hasVerifiedCustomerIdentity && !canPreviewCustomer/,
   );
   assert.match(
     guard,

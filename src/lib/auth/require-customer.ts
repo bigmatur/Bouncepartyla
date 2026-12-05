@@ -18,31 +18,33 @@ export async function requireCustomerAccess() {
   const canPreviewCustomer = access.role !== "customer" && access.can("preview.customer");
 
   // Resolve the verified auth user through the service client for every
-  // customer request. Server Actions can occasionally receive a valid auth
-  // session while the parallel RLS profile read in getUnifiedAccess() returns
-  // an incomplete legacy result. The canonical resolver requires an active
-  // customer profile for these two accepted states and rejects conflicting or
-  // unrelated links.
+  // customer request. A direct customers.auth_user_id link is also canonical:
+  // customer onboarding and the account data loaders intentionally support
+  // accounts that do not yet have a matching customer profile row. All three
+  // accepted states are bound to the verified auth user and conflicts remain
+  // rejected.
   const identity = await resolveCustomerIdentityContext({
     supabase: createServiceClient(),
     authUserId: access.user.id,
   });
-  const hasVerifiedActiveCustomer =
-    identity.state === "consistent" || identity.state === "profile_only";
-  const canonicalCustomerId = hasVerifiedActiveCustomer
+  const hasVerifiedCustomerIdentity =
+    identity.state === "consistent" ||
+    identity.state === "profile_only" ||
+    identity.state === "customer_only";
+  const canonicalCustomerId = hasVerifiedCustomerIdentity
     ? identity.customerId
     : access.role === "customer" && access.isActive
       ? access.customerId
       : null;
 
   if (
-    (!hasVerifiedActiveCustomer && !canPreviewCustomer) ||
+    (!hasVerifiedCustomerIdentity && !canPreviewCustomer) ||
     (canPreviewCustomer && !access.isActive)
   ) {
     redirect("/unauthorized");
   }
 
-  const effectiveAccess = hasVerifiedActiveCustomer
+  const effectiveAccess = hasVerifiedCustomerIdentity
     ? {
         ...access,
         role: "customer" as const,
