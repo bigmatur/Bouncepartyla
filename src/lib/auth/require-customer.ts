@@ -31,20 +31,29 @@ export async function requireCustomerAccess() {
     identity.state === "consistent" ||
     identity.state === "profile_only" ||
     identity.state === "customer_only";
+  const hasActiveLinkedCustomerProfile =
+    access.role === "customer" &&
+    access.isActive &&
+    Boolean(access.customerId);
   const canonicalCustomerId = hasVerifiedCustomerIdentity
     ? identity.customerId
-    : access.role === "customer" && access.isActive
+    : hasActiveLinkedCustomerProfile
       ? access.customerId
       : null;
 
   if (
-    (!hasVerifiedCustomerIdentity && !canPreviewCustomer) ||
+    (
+      !hasVerifiedCustomerIdentity &&
+      !hasActiveLinkedCustomerProfile &&
+      !canPreviewCustomer
+    ) ||
     (canPreviewCustomer && !access.isActive)
   ) {
     redirect("/unauthorized");
   }
 
-  const effectiveAccess = hasVerifiedCustomerIdentity
+  const effectiveAccess =
+    hasVerifiedCustomerIdentity || hasActiveLinkedCustomerProfile
     ? {
         ...access,
         role: "customer" as const,
