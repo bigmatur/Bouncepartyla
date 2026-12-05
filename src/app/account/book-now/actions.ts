@@ -4,7 +4,10 @@ import { createHash } from "node:crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 
-import { requireCustomerAccess } from "@/lib/auth/require-customer";
+import {
+  requireCustomerAccess,
+  requireCustomerMutationAccess,
+} from "@/lib/auth/require-customer";
 import { executeCreateBooking } from "@/features/booking/engine/create-booking";
 import { buildCustomerCreateBookingCommand } from "@/features/booking/adapters/customer-create-booking-command";
 import { validateBookingItemsAvailability } from "@/features/booking/server/validate-booking-items-availability";
@@ -424,7 +427,8 @@ export async function preflightCustomerBookingApprovalAction(
   };
 }
 export async function createCustomerBookingAction(formData: FormData) {
-  const { supabase, access, customerId } = await requireCustomerAccess();
+  const { supabase, access, customerId } =
+    await requireCustomerMutationAccess();
 
   const indexedBookingItems = parseCustomerBookingItems(formData);
   const firstIndexedItem = indexedBookingItems[0];
