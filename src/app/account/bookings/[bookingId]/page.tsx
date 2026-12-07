@@ -59,8 +59,43 @@ export default async function CustomerBookingDetailsPage({
     redirect(`/account/login?next=${encodeURIComponent(`/account/bookings/${bookingId}`)}`);
   }
 
-  if (!access.isActive || (access.role !== "customer" && !access.can("preview.customer"))) {
+  if (!access.isActive) {
     redirect("/unauthorized");
+  }
+
+  if (isAdminPreview) {
+    if (!access.can("preview.customer")) {
+      redirect("/unauthorized");
+    }
+  } else {
+    /*
+     * A completion link is authorized by ownership of this booking, not by a
+     * global UI role. A real customer may not have a profiles row yet (or may
+     * also be a staff user), while the completion session already proves that
+     * the signed-in email owns this booking. Keep the admin preview permission
+     * separate and use the existing ownership-scoped RPC for customer access.
+     */
+    const ownershipResult = await supabase.rpc(
+      "get_my_booking_authoritative_state",
+      {
+        p_booking_id: bookingId,
+      },
+    );
+
+    const ownedBooking =
+      ownershipResult.data &&
+      typeof ownershipResult.data === "object" &&
+      !Array.isArray(ownershipResult.data)
+        ? (ownershipResult.data as { booking?: { id?: unknown } | null }).booking
+        : null;
+
+    if (
+      ownershipResult.error ||
+      !ownedBooking ||
+      String(ownedBooking.id || "") !== bookingId
+    ) {
+      redirect("/unauthorized");
+    }
   }
 
   // Do not make localhost testing depend only on webhook delivery. On the
