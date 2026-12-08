@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import {
   ActivityIndicator,
   Alert,
@@ -227,6 +228,11 @@ export function AdminBookingsScreen({
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
   const [filter, setFilter] = useState<BookingFilter>("active");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [draftFrom, setDraftFrom] = useState("");
+  const [draftTo, setDraftTo] = useState("");
+  const [datePickerTarget, setDatePickerTarget] = useState<"from" | "to" | null>(null);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -235,7 +241,7 @@ export function AdminBookingsScreen({
   const loadBookings = useCallback(async () => {
     setError("");
 
-    const result = await supabase
+    const bookingQuery = () => supabase
       .from("bookings")
       .select(`
         id,
@@ -280,13 +286,19 @@ export function AdminBookingsScreen({
       `)
       .order("event_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(250);
+      .order("id", { ascending: false });
 
-    if (result.error) {
-      throw new Error(result.error.message);
+    const allBookings: MobileAdminBooking[] = [];
+    const pageSize = 250;
+    for (let offset = 0; ; offset += pageSize) {
+      const result = await bookingQuery().range(offset, offset + pageSize - 1);
+      if (result.error) throw new Error(result.error.message);
+      const page = (result.data || []) as MobileAdminBooking[];
+      allBookings.push(...page);
+      if (page.length < pageSize) break;
     }
 
-    setBookings((result.data || []) as MobileAdminBooking[]);
+    setBookings(allBookings);
   }, []);
 
   useEffect(() => {
@@ -327,6 +339,8 @@ export function AdminBookingsScreen({
       const archived = Boolean(booking.archived_at);
       const inactive = isInactiveStatus(booking.status);
       const date = String(booking.event_date || "");
+      if (dateFrom && (!date || date < dateFrom)) return false;
+      if (dateTo && (!date || date > dateTo)) return false;
 
       if (filter === "active" && (archived || inactive)) return false;
       if (
@@ -361,7 +375,7 @@ export function AdminBookingsScreen({
 
       return searchable.includes(normalizedQuery);
     });
-  }, [bookings, filter, query, today]);
+  }, [bookings, filter, query, today, dateFrom, dateTo]);
 
   const totalBalance = useMemo(
     () =>
@@ -436,6 +450,10 @@ export function AdminBookingsScreen({
           ) : null}
         </View>
 
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+          <FilterChip label={dateFrom || dateTo ? `${dateFrom || "Any"} — ${dateTo || "Any"}` : "Select date range"} selected={!!(dateFrom || dateTo)} onPress={() => { setDraftFrom(dateFrom || today); setDraftTo(dateTo || today); setDatePickerTarget("from"); }} />
+          <FilterChip label="Clear" selected={false} onPress={() => { setDateFrom(""); setDateTo(""); setDatePickerTarget(null); }} />
+        </View>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -515,6 +533,19 @@ export function AdminBookingsScreen({
         )}
       </ScrollView>
 
+      <Modal visible={datePickerTarget !== null} transparent animationType="fade" onRequestClose={() => setDatePickerTarget(null)}>
+        <View style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "rgba(0,0,0,0.45)" }}>
+          <View style={{ backgroundColor: "#ffffff", borderRadius: 20, padding: 20, gap: 16 }}>
+            <Text style={{ fontSize: 20, fontWeight: "700" }}>Select date range</Text>
+            <Text>From</Text>
+            <DateTimePicker value={new Date((draftFrom || today) + "T12:00:00")} mode="date" display="default" onChange={(_, date) => { if (date) setDraftFrom(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`); }} />
+            <Text>To</Text>
+            <DateTimePicker value={new Date((draftTo || today) + "T12:00:00")} mode="date" display="default" onChange={(_, date) => { if (date) setDraftTo(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`); }} />
+            <FilterChip label="Apply period" selected={true} onPress={() => { if (draftFrom > draftTo) { Alert.alert("Invalid period", "End date must be on or after start date."); return; } setDateFrom(draftFrom); setDateTo(draftTo); setDatePickerTarget(null); }} />
+            <FilterChip label="Cancel" selected={false} onPress={() => setDatePickerTarget(null)} />
+          </View>
+        </View>
+      </Modal>
       <BookingDetailsModal
         booking={selectedBooking}
         grantedPermissions={grantedPermissions}

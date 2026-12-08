@@ -122,9 +122,7 @@ export function AdminShell({
           <AdminDashboardScreen
             displayName={access.displayName}
             grantedPermissions={access.grantedPermissions}
-            onOpenBookings={() => setTab("bookings")}
-            onOpenAvailability={() => setTab("availability")}
-            onOpenRoutes={() => setTab("routes")}
+            onOpenMessenger={() => setMessengerOpen(true)}
             onOpenNotifications={() => {
               setMoreTarget("notifications");
               setTab("more");
