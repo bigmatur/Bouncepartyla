@@ -1079,6 +1079,12 @@ export async function loadAdminCustomersFromMobile(query?: string) {
 }
 
 export type MobileAdminDashboardResult = {
+  period?: {
+    range: string;
+    from: string;
+    to: string;
+  };
+  availableViews?: string[];
   bookings: any[];
   payments: any[];
   routeStops: any[];
@@ -1086,14 +1092,90 @@ export type MobileAdminDashboardResult = {
   permissions: {
     canViewFinancials: boolean;
     canViewPayments: boolean;
+    canViewInventory?: boolean;
+    canViewRoutes?: boolean;
+    canViewReports?: boolean;
   };
+  todayMetrics?: {
+    date: string;
+    bookingsToday: number;
+    deliveriesToday: number;
+    pickupsToday: number;
+    balanceDueToday: number;
+    routeStopsToday: number;
+  };
+  rangeMetrics?: {
+    activeBookings: number;
+    gross: number;
+    collected: number;
+    outstanding: number;
+    discounts: number;
+    tax: number;
+    delivery: number;
+    average: number;
+    tips: number;
+    completedStops: number;
+    totalStops: number;
+    inventoryCounts: {
+      available: number;
+      active: number;
+      problem: number;
+    };
+  };
+  trends?: {
+    daily: Array<{
+      date: string;
+      sales: number;
+      payments: number;
+      bookings: number;
+    }>;
+  };
+  topLists?: {
+    products: Array<{ name: string; quantity: number; revenue: number }>;
+    components: Array<{ name: string; quantity: number; revenue: number }>;
+    addOns: Array<{ name: string; quantity: number; revenue: number }>;
+    paymentMethods: Array<{ name: string; quantity: number; revenue: number }>;
+  };
+  locationAnalytics?: {
+    salesByLocation: Array<{ city: string; county: string; bookings: number; revenue: number; tax: number }>;
+    salesTaxByLocation: Array<{ city: string; county: string; bookings: number; revenue: number; tax: number }>;
+  };
+  bookingMapPoints?: Array<{
+    id: string;
+    bookingNumber: string;
+    customerName: string;
+    eventDate: string;
+    address: string;
+    city: string;
+    totalAmount: number;
+  }>;
 };
 
-export async function loadAdminDashboardFromMobile() {
+export async function loadAdminDashboardFromMobile(params?: {
+  range?: "today" | "yesterday" | "this_week" | "last_week" | "last_month" | "this_month" | "custom";
+  from?: string;
+  to?: string;
+}) {
+  const search = new URLSearchParams();
+
+  if (params?.range) {
+    search.set("range", params.range);
+  }
+
+  if (params?.from) {
+    search.set("from", params.from);
+  }
+
+  if (params?.to) {
+    search.set("to", params.to);
+  }
+
+  const query = search.size > 0 ? `?${search.toString()}` : "";
+
   const result = await authenticatedFetch<{
     success: true;
     data: MobileAdminDashboardResult;
-  }>("/api/admin/mobile/dashboard", {
+  }>(`/api/admin/mobile/dashboard${query}`, {
     method: "GET",
   });
 
