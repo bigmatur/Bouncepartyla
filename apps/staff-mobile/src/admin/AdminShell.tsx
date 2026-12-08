@@ -15,6 +15,7 @@ import { AdminBookingsScreen } from "./screens/AdminBookingsScreen";
 import { AdminRoutesScreen } from "./screens/AdminRoutesScreen";
 import { AdminMoreScreen } from "./screens/AdminMoreScreen";
 import { AdminNewBookingScreen } from "./screens/AdminNewBookingScreen";
+import { AdminMessengerModal } from "./screens/AdminMessengerModal";
 import { AdminAvailabilityScreen } from "./screens/AdminAvailabilityScreen";
 
 type AdminTab =
@@ -82,6 +83,7 @@ export function AdminShell({
     eventEndTime?: string;
     productIds?: string[];
   }>({});
+  const [messengerOpen, setMessengerOpen] = useState(false);
   const [moreTarget, setMoreTarget] = useState<"menu" | "notifications">("menu");
   const [bookingTarget, setBookingTarget] = useState<string | null>(null);
 
@@ -237,6 +239,12 @@ export function AdminShell({
           ))}
         </View>
       </SafeAreaView>
+
+      <AdminMessengerModal
+        visible={messengerOpen}
+        canReply={access.grantedPermissions.includes("customers.edit")}
+        onClose={() => setMessengerOpen(false)}
+      />
     </View>
   );
 }
