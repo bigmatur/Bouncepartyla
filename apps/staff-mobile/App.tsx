@@ -16,9 +16,7 @@ import { AdminShell } from "./src/admin/AdminShell";
 
 import { LoginScreen } from "./src/auth/LoginScreen";
 import { DriverLocationTracker } from "./src/features/location/DriverLocationTracker";
-import { getDriverInternalUnreadCount } from "./src/features/messenger/driverMessenger";
 import { HomeScreen } from "./src/screens/HomeScreen";
-import { DriverMessengerScreen } from "./src/screens/DriverMessengerScreen";
 import { MoreScreen } from "./src/screens/MoreScreen";
 import { ShiftScreen } from "./src/screens/ShiftScreen";
 import { SupportChatScreen } from "./src/screens/SupportChatScreen";
@@ -96,14 +94,7 @@ function AppShell() {
   return (
     <View style={styles.shell}>
       <View style={styles.screenArea}>
-        {messengerOpen ? (
-          <DriverMessengerScreen
-            onClose={() => {
-              setMessengerOpen(false);
-              void loadUnreadCount();
-            }}
-          />
-        ) : tab === "route" ? (
+        {tab === "route" ? (
           <HomeScreen
             onImmersiveChange={
               setImmersive
@@ -120,9 +111,9 @@ function AppShell() {
           />
         ) : (
           <MoreScreen
-            unreadCount={unreadCount}
+            unreadCount={chatUnread}
             onOpenMessenger={() =>
-              setMessengerOpen(true)
+              openChat()
             }
           />
         )}
@@ -260,16 +251,16 @@ function AppShell() {
                 More
               </Text>
 
-              {unreadCount > 0 ? (
+              {chatUnread > 0 ? (
                 <View
                   style={styles.unreadBadge}
                 >
                   <Text
                     style={styles.unreadBadgeText}
                   >
-                    {unreadCount > 99
+                    {chatUnread > 99
                       ? "99+"
-                      : String(unreadCount)}
+                      : String(chatUnread)}
                   </Text>
                 </View>
               ) : null}
