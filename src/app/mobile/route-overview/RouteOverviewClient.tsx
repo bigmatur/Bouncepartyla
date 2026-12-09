@@ -1,0 +1,77 @@
+"use client";
+
+import { useState, type ComponentProps } from "react";
+import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
+
+type MapProps = ComponentProps<typeof MultiDriverRouteMap>;
+
+type Segments = Parameters<
+  NonNullable<MapProps["onRouteSegmentsChange"]>
+>[0];
+
+export default function RouteOverviewClient({
+  apiKey,
+  warehouseOriginAddress,
+  groups,
+}: Pick<MapProps, "apiKey" | "warehouseOriginAddress" | "groups">) {
+  const [segments, setSegments] = useState<Segments>({});
+
+  if (!apiKey) {
+    return <p>Google Maps is not configured.</p>;
+  }
+
+  if (!groups.some((group) => group.stops.length > 0)) {
+    return <p>No scheduled stops for this date.</p>;
+  }
+
+  return (
+    <div className="space-y-4 p-3">
+      <MultiDriverRouteMap
+        apiKey={apiKey}
+        warehouseOriginAddress={warehouseOriginAddress}
+        groups={groups}
+        className="relative h-[55vh] min-h-[320px] w-full overflow-hidden rounded-xl"
+        onRouteSegmentsChange={setSegments}
+      />
+
+<h2>Route order</h2>
+{groups.map(group => (
+<div key={group.driverId}>
+{group.stops.map((stop, index) => {
+const leg = (segments[group.driverId] || []).find(item => item.toStopId === stop.id);
+
+            return (
+              <div key={stop.id} className="rounded-xl border p-3">
+                {leg ? (
+                  <p className="mb-2 text-sm text-gray-500">
+                    {leg.distanceText || "Distance unavailable"}
+                    {" · "}
+                    {leg.durationText || "Time unavailable"}
+                  </p>
+                ) : null}
+
+                <p
+                  className={
+                    stop.stopType === "delivery"
+                      ? "font-semibold text-green-700"
+                      : "font-semibold text-red-700"
+                  }
+                >
+                  {index + 1}.{" "}
+                  {stop.stopType === "delivery" ? "Delivery" : "Pickup"}
+                </p>
+
+                <p>{stop.scheduledStartTime?.slice(0, 5)}</p>
+
+                <p>
+                  {[stop.address, stop.city, stop.state, stop.zip]
+                    .filter(Boolean)
+                    .join(", ")}
+                </p>
+                                 </div>);
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
