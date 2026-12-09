@@ -632,6 +632,7 @@ export async function createCustomerBookingAction(formData: FormData) {
 
   try {
     const availabilityResults = await validateBookingItemsAvailability({
+      supabase: createServiceClient(),
       items: requestedItemsWithModifiers,
       eventDate,
       eventStartTime: eventStartTime || undefined,
