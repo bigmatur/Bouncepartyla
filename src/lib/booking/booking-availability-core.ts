@@ -342,19 +342,17 @@ async function getOverlappingReservations(
     inventoryItemId,
     reservedFrom,
     reservedUntil,
-    excludeReservedBookingId,
   }: {
     inventoryItemId: string;
     reservedFrom: string;
     reservedUntil: string;
-    excludeReservedBookingId?: string;
   },
 ) {
   const { data, error } =
     await supabase
       .from("inventory_reservations")
       .select(
-        "id, booking_id, inventory_unit_id, quantity, status, reserved_from, reserved_until",
+        "id, inventory_unit_id, quantity, status, reserved_from, reserved_until",
       )
       .eq(
         "inventory_item_id",
@@ -380,7 +378,7 @@ async function getOverlappingReservations(
     throw new Error(error.message);
   }
 
-  return (data || []).filter((row: any) => !(excludeReservedBookingId && row.booking_id === excludeReservedBookingId && row.status === "reserved"));
+  return data || [];
 }
 
 async function checkQuantityInventory(
@@ -390,13 +388,11 @@ async function checkQuantityInventory(
     quantityNeeded,
     reservedFrom,
     reservedUntil,
-    excludeReservedBookingId,
   }: {
     inventoryItem: any;
     quantityNeeded: number;
     reservedFrom: string;
     reservedUntil: string;
-    excludeReservedBookingId?: string;
   },
 ) {
   const reservations =
@@ -407,7 +403,6 @@ async function checkQuantityInventory(
           inventoryItem.id,
         reservedFrom,
         reservedUntil,
-        excludeReservedBookingId,
       },
     );
 
@@ -463,13 +458,11 @@ async function checkSerializedInventory(
     quantityNeeded,
     reservedFrom,
     reservedUntil,
-    excludeReservedBookingId,
   }: {
     inventoryItem: any;
     quantityNeeded: number;
     reservedFrom: string;
     reservedUntil: string;
-    excludeReservedBookingId?: string;
   },
 ) {
   const reservations =
@@ -480,7 +473,6 @@ async function checkSerializedInventory(
           inventoryItem.id,
         reservedFrom,
         reservedUntil,
-        excludeReservedBookingId,
       },
     );
 
@@ -644,7 +636,6 @@ function componentQuantity(
 export async function checkBookingItemAvailabilityCore(
   supabase: any,
   formData: FormData,
-  options?: { excludeReservedBookingId?: string },
 ) {
   const productId = getString(
     formData,
@@ -1141,7 +1132,6 @@ export async function checkBookingItemAvailabilityCore(
 
             reservedUntil:
               window.reservedUntil,
-            excludeReservedBookingId: options?.excludeReservedBookingId,
           },
         );
     } else {
@@ -1157,7 +1147,6 @@ export async function checkBookingItemAvailabilityCore(
 
             reservedUntil:
               window.reservedUntil,
-            excludeReservedBookingId: options?.excludeReservedBookingId,
           },
         );
     }
@@ -1356,7 +1345,6 @@ export async function checkBookingItemAvailabilityCore(
 
               reservedUntil:
                 window.reservedUntil,
-              excludeReservedBookingId: options?.excludeReservedBookingId,
             },
           )
         : await checkSerializedInventory(
@@ -1370,7 +1358,6 @@ export async function checkBookingItemAvailabilityCore(
 
               reservedUntil:
                 window.reservedUntil,
-              excludeReservedBookingId: options?.excludeReservedBookingId,
             },
           );
 
