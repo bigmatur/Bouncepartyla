@@ -1170,7 +1170,7 @@ export async function loadAdminDashboardFromMobile(params?: {
     search.set("to", params.to);
   }
 
-  const query = search.size > 0 ? `?${search.toString()}` : "";
+  const query = search.toString().length > 0 ? `?${search.toString()}` : "";
 
   const result = await authenticatedFetch<{
     success: true;
