@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import {
   ActivityIndicator,
@@ -225,6 +225,7 @@ export function AdminBookingsScreen({
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
   const today = useMemo(localDateISO, []);
   const [bookings, setBookings] = useState<MobileAdminBooking[]>([]);
+  const consumedBookingId = useRef<string | null>(null);
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
   const [filter, setFilter] = useState<BookingFilter>("active");
@@ -314,10 +315,13 @@ export function AdminBookingsScreen({
   }, [loadBookings]);
 
   useEffect(() => {
-    if (!initialBookingId || selectedBooking) return;
+    if (!initialBookingId || consumedBookingId.current === initialBookingId) return;
     const match = bookings.find((booking) => booking.id === initialBookingId);
-    if (match) setSelectedBooking(match);
-  }, [bookings, initialBookingId, selectedBooking]);
+    if (match) {
+      consumedBookingId.current = initialBookingId;
+      setSelectedBooking(match);
+    }
+  }, [bookings, initialBookingId]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -551,7 +555,7 @@ export function AdminBookingsScreen({
         grantedPermissions={grantedPermissions}
         onClose={() => setSelectedBooking(null)}
         onBookingChanged={(nextBooking) => {
-          setSelectedBooking(nextBooking);
+          setSelectedBooking((current) => current?.id === nextBooking.id ? nextBooking : current);
           setBookings((current) =>
             current.map((item) =>
               item.id === nextBooking.id ? nextBooking : item,
