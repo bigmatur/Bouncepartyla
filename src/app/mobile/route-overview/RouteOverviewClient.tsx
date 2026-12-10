@@ -2,6 +2,7 @@
 
 import { useState, type ComponentProps } from "react";
 import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
+import RouteOrder, { RouteOrderStop } from "./RouteOrder";
 
 type MapProps = ComponentProps<typeof MultiDriverRouteMap>;
 
@@ -35,6 +36,8 @@ export default function RouteOverviewClient({
       />
 
 <h2>Route order</h2>
+{groups.map(group => <RouteOrder key={group.driverId}>{group.stops.map((stop, index) => { const leg = (segments[group.driverId] || []).find(item => item.toStopId === stop.id); return <RouteOrderStop key={stop.id} index={index} warehouse={Boolean(warehouseOriginAddress)} delivery={stop.stopType === "delivery"} distance={leg?.distanceText} duration={leg?.durationText} />; })}</RouteOrder>)}
+<h2>Stop details</h2>
 {groups.map(group => (
 <div key={group.driverId}>
 {group.stops.map((stop, index) => {
