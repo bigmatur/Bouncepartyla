@@ -505,6 +505,21 @@ export default function App() {
               Try Again
             </Text>
           </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={async () => {
+              try {
+                const { error } = await supabase.auth.signOut({ scope: "local" });
+                if (error) throw error;
+                await bootstrapSession();
+              } catch (error) {
+                setBootError(error instanceof Error ? error.message : "Could not sign out. Please try again.");
+              }
+            }}
+            style={[styles.retryButton, { marginTop: 12 }]}
+          >
+            <Text style={styles.retryButtonText}>Sign Out</Text>
+          </Pressable>
         </View>
       </SafeAreaView>
     );
