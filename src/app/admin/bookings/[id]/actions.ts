@@ -1501,10 +1501,6 @@ export async function updateBookingItemsAction(formData: FormData) {
 
   const originalEventDate = getString(formData, "originalEventDate");
   if (!originalEventDate || originalEventDate !== booking.event_date) throw new Error("Booking date changed. Refresh the page before saving.");
-  const requestedEventDate = getString(formData, "eventDate");
-  if (requestedEventDate !== originalEventDate) {
-    throw new Error("To change the event date, use Quick Edit on the booking page before editing items.");
-  }
   const eventDate = getString(formData, "eventDate");
   const eventStartTime = normalizeTimeValue(getString(formData, "eventStartTime"));
   const eventEndTime = normalizeTimeValue(getString(formData, "eventEndTime"));
@@ -1582,6 +1578,18 @@ export async function updateBookingItemsAction(formData: FormData) {
     { internal_notes: (booking as any).internal_notes || null },
     markerModifiers
   );
+
+  if (eventDate !== originalEventDate) {
+    await requireStaffPermission(supabase, "contracts.edit");
+    const rescheduleResult = await supabase.rpc("admin_reschedule_booking_with_route_stops", {
+      p_booking_id: bookingId,
+      p_expected_event_date: originalEventDate,
+      p_event_date: eventDate,
+      p_event_start_time: eventStartTime,
+      p_event_end_time: eventEndTime,
+    });
+    if (rescheduleResult.error) throw new Error(rescheduleResult.error.message);
+  }
 
   const deleteModifiersResult = await supabase
     .from("booking_modifiers")
@@ -1718,9 +1726,29 @@ export async function updateBookingItemsAction(formData: FormData) {
     });
   }
 
+  const reservationWindows: Record<string, string> = {};
+  if (inventoryRebuildComplete) {
+    const { data: reservations, error: windowError } = await supabase.from("inventory_reservations").select("reserved_from, reserved_until").eq("booking_id", bookingId).eq("status", "reserved");
+    if (windowError || !reservations?.length) {
+      operationalReconciliationWarning = true;
+    } else {
+      const from = reservations.map(r => r.reserved_from).filter(Boolean).sort()[0];
+      const until = reservations.map(r => r.reserved_until).filter(Boolean).sort().at(-1);
+      if (from && until) {
+        reservationWindows.delivery_window_start = from;
+        reservationWindows.delivery_window_end = from;
+        reservationWindows.pickup_window_start = until;
+        reservationWindows.pickup_window_end = until;
+      } else {
+        operationalReconciliationWarning = true;
+      }
+    }
+  }
+
   const { error: updateError } = await supabase
     .from("bookings")
     .update({
+      ...reservationWindows,
       event_start_time: eventStartTime || null,
       event_end_time: eventEndTime || null,
       setup_address: setupAddress || null,
@@ -1759,7 +1787,6 @@ export async function updateBookingItemsAction(formData: FormData) {
   const { error: routeStopSyncError } = await supabase
     .from("route_stops")
     .update({
-      stop_date: eventDate || null,
       address: setupAddress || null,
       city: setupCity || null,
       state: setupState || null,
