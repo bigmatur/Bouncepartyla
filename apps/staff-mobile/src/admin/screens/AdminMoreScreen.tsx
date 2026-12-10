@@ -334,7 +334,7 @@ function pretty(value: string) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f5f1e8" },
   content: {
-    paddingTop: 62,
+    paddingTop: 12,
     paddingHorizontal: 18,
     paddingBottom: 120,
   },

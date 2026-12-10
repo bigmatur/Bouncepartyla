@@ -1884,7 +1884,7 @@ function DetailRow({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f5f1e8" },
-  content: { paddingHorizontal: 18, paddingTop: 62, paddingBottom: 120 },
+  content: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 120 },
   headerRow: { alignItems: "flex-start", flexDirection: "row", gap: 12 },
   headerCopy: { flex: 1 },
   eyebrow: { color: "#b88645", fontSize: 10, fontWeight: "900", letterSpacing: 1.5 },

@@ -117,7 +117,7 @@ export function AdminShell({
 
   return (
     <View style={styles.shell}>
-      <View style={styles.screenArea}>
+      <SafeAreaView style={styles.screenArea}>
         {tab === "dashboard" ? (
           <AdminDashboardScreen
             displayName={access.displayName}
@@ -197,7 +197,7 @@ export function AdminShell({
             </Text>
           </Pressable>
         ) : null}
-      </View>
+      </SafeAreaView>
 
       <SafeAreaView
         style={styles.tabSafeArea}

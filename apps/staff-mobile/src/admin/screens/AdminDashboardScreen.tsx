@@ -670,7 +670,7 @@ function ListCard({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f5f1e8" },
-  content: { paddingHorizontal: 18, paddingTop: 62, paddingBottom: 120 },
+  content: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 120 },
   eyebrow: { color: "#b88645", fontSize: 11, fontWeight: "900", letterSpacing: 1.7 },
   title: { color: "#23313f", fontSize: 32, fontWeight: "900", marginTop: 6 },
   subtitle: { color: "#81766a", fontSize: 13, marginTop: 4 },
