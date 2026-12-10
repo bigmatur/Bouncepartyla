@@ -1510,6 +1510,79 @@ export async function updateBookingItemsAction(formData: FormData) {
   const eventEndTime = normalizeTimeValue(getString(formData, "eventEndTime"));
   if (!eventDate || !eventStartTime || !eventEndTime) throw new Error("Date and times are required.");
 
+  const productSubtotal = Number(
+    items
+      .reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
+      .toFixed(2)
+  );
+
+  const modifiersSubtotal = Number(
+    resolvedModifiers
+      .reduce((sum, modifier) => {
+        const item = items[modifier.productSelectionIndex];
+        const qty = item?.quantity || 1;
+        return sum + modifier.priceDelta * qty;
+      }, 0)
+      .toFixed(2)
+  );
+
+  const subtotal = Number((productSubtotal + modifiersSubtotal).toFixed(2));
+  const discountAmountInput = getNumber(
+    formData,
+    "discountAmount",
+    Number((booking as any).discount_amount || 0)
+  );
+  const discountPassword = getString(formData, "discountPassword");
+  const deliveryFeeInput = getNumber(
+    formData,
+    "deliveryFee",
+    Number((booking as any).delivery_fee || 0)
+  );
+  const taxRateInput = getNumber(
+    formData,
+    "taxRate",
+    Number((booking as any).tax_rate || 0)
+  );
+
+  const discountAmount = Number(
+    Math.max(0, Math.min(discountAmountInput, subtotal)).toFixed(2)
+  );
+  const existingDiscountAmount = Number((booking as any).discount_amount || 0);
+  const discountChanged =
+    existingDiscountAmount.toFixed(2) !== discountAmount.toFixed(2);
+
+  if (discountChanged && discountAmount > 0) {
+    const discountAuthorization =
+      await verifyBookingDiscountPassword({
+        supabase,
+        password: discountPassword,
+      });
+
+    if (!discountAuthorization.ok) {
+      throw new Error(discountAuthorization.message);
+    }
+  }
+
+  const deliveryFee = Number(Math.max(0, deliveryFeeInput).toFixed(2));
+  const taxRate = Number(Math.max(0, taxRateInput).toFixed(4));
+  const depositAmount = Number((booking as any).deposit_amount || 0);
+
+  const taxableSubtotal = Number((subtotal - discountAmount).toFixed(2));
+  const taxAmount = Number(
+    ((taxableSubtotal + deliveryFee) * (taxRate / 100)).toFixed(2)
+  );
+  const totalAmount = Number((taxableSubtotal + deliveryFee + taxAmount).toFixed(2));
+  const balanceDue = Number((totalAmount - depositAmount).toFixed(2));
+  const markerModifiers = resolvedModifiers.map((modifier) => ({
+    modifier_group_name: modifier.modifierGroupName,
+    modifier_group_option_name: modifier.modifierOptionName,
+    name: modifier.modifierOptionName,
+  }));
+  const markerColor = getBookingMarkerColor(
+    { internal_notes: (booking as any).internal_notes || null },
+    markerModifiers
+  );
+
   const deleteModifiersResult = await supabase
     .from("booking_modifiers")
     .delete()
@@ -1644,79 +1717,6 @@ export async function updateBookingItemsAction(formData: FormData) {
       error: error?.message || "Unknown error",
     });
   }
-
-  const productSubtotal = Number(
-    items
-      .reduce((sum, item) => sum + item.quantity * item.unitPrice, 0)
-      .toFixed(2)
-  );
-
-  const modifiersSubtotal = Number(
-    resolvedModifiers
-      .reduce((sum, modifier) => {
-        const item = items[modifier.productSelectionIndex];
-        const qty = item?.quantity || 1;
-        return sum + modifier.priceDelta * qty;
-      }, 0)
-      .toFixed(2)
-  );
-
-  const subtotal = Number((productSubtotal + modifiersSubtotal).toFixed(2));
-  const discountAmountInput = getNumber(
-    formData,
-    "discountAmount",
-    Number((booking as any).discount_amount || 0)
-  );
-  const discountPassword = getString(formData, "discountPassword");
-  const deliveryFeeInput = getNumber(
-    formData,
-    "deliveryFee",
-    Number((booking as any).delivery_fee || 0)
-  );
-  const taxRateInput = getNumber(
-    formData,
-    "taxRate",
-    Number((booking as any).tax_rate || 0)
-  );
-
-  const discountAmount = Number(
-    Math.max(0, Math.min(discountAmountInput, subtotal)).toFixed(2)
-  );
-  const existingDiscountAmount = Number((booking as any).discount_amount || 0);
-  const discountChanged =
-    existingDiscountAmount.toFixed(2) !== discountAmount.toFixed(2);
-
-  if (discountChanged && discountAmount > 0) {
-    const discountAuthorization =
-      await verifyBookingDiscountPassword({
-        supabase,
-        password: discountPassword,
-      });
-
-    if (!discountAuthorization.ok) {
-      throw new Error(discountAuthorization.message);
-    }
-  }
-
-  const deliveryFee = Number(Math.max(0, deliveryFeeInput).toFixed(2));
-  const taxRate = Number(Math.max(0, taxRateInput).toFixed(4));
-  const depositAmount = Number((booking as any).deposit_amount || 0);
-
-  const taxableSubtotal = Number((subtotal - discountAmount).toFixed(2));
-  const taxAmount = Number(
-    ((taxableSubtotal + deliveryFee) * (taxRate / 100)).toFixed(2)
-  );
-  const totalAmount = Number((taxableSubtotal + deliveryFee + taxAmount).toFixed(2));
-  const balanceDue = Number((totalAmount - depositAmount).toFixed(2));
-  const markerModifiers = resolvedModifiers.map((modifier) => ({
-    modifier_group_name: modifier.modifierGroupName,
-    modifier_group_option_name: modifier.modifierOptionName,
-    name: modifier.modifierOptionName,
-  }));
-  const markerColor = getBookingMarkerColor(
-    { internal_notes: (booking as any).internal_notes || null },
-    markerModifiers
-  );
 
   const { error: updateError } = await supabase
     .from("bookings")
