@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -15,9 +15,11 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 import {
   addBookingPaymentFromMobile,
   cancelBookingFromMobile,
+  loadAdminBookingsFromMobile,
   loadBookingDiscountSettingsFromMobile,
   loadBookingPaymentSettingsFromMobile,
   setBookingArchivedFromMobile,
@@ -49,6 +51,7 @@ type BookingItem = {
 
 type MobileAdminBooking = {
   id: string;
+  markerIcons?: MobileBookingMarkerIcon[];
   booking_number?: string | null;
   status?: string | null;
   event_date?: string | null;
@@ -224,8 +227,22 @@ export function AdminBookingsScreen({
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
   const today = useMemo(localDateISO, []);
   const [bookings, setBookings] = useState<MobileAdminBooking[]>([]);
+  const [markerIconsByBookingId, setMarkerIconsByBookingId] =
+    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const markerLoadVersion = useRef(0);
+
+  useEffect(() => () => {
+    markerLoadVersion.current += 1;
+  }, []);
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
+  const selectedBookingWithMarkers = useMemo(
+    () => selectedBooking ? {
+      ...selectedBooking,
+      markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [],
+    } : null,
+    [selectedBooking, markerIconsByBookingId],
+  );
   const [filter, setFilter] = useState<BookingFilter>("active");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -234,6 +251,7 @@ export function AdminBookingsScreen({
 
   const loadBookings = useCallback(async () => {
     setError("");
+    const markerVersion = ++markerLoadVersion.current;
 
     const result = await supabase
       .from("bookings")
@@ -286,7 +304,28 @@ export function AdminBookingsScreen({
       throw new Error(result.error.message);
     }
 
-    setBookings((result.data || []) as MobileAdminBooking[]);
+    if (markerVersion !== markerLoadVersion.current) return;
+
+    const rows = (result.data || []) as MobileAdminBooking[];
+    setBookings(rows);
+    setMarkerIconsByBookingId(new Map());
+
+    // Markers are optional enrichment only. Do not replace RLS-scoped booking
+    // rows, payment fields, or other existing data with this API response.
+    if (!rows.length) return;
+    const visibleIds = new Set(rows.map(row => row.id));
+    void loadAdminBookingsFromMobile().then(markerResult => {
+      if (markerVersion !== markerLoadVersion.current || !markerResult.success) return;
+      const resolved = new Map<string, MobileBookingMarkerIcon[]>();
+      for (const row of markerResult.data.bookings || []) {
+        if (row && visibleIds.has(row.id)) {
+          resolved.set(row.id, normalizeBookingMarkerIcons(row.markerIcons));
+        }
+      }
+      setMarkerIconsByBookingId(resolved);
+    }).catch(() => {
+      // The main bookings list remains usable if marker enrichment fails.
+    });
   }, []);
 
   useEffect(() => {
@@ -506,7 +545,7 @@ export function AdminBookingsScreen({
             {filteredBookings.map((booking) => (
               <BookingRow
                 key={booking.id}
-                booking={booking}
+                booking={{ ...booking, markerIcons: markerIconsByBookingId.get(booking.id) || [] }}
                 showFinancials={can("bookings.view_financials")}
                 onPress={() => setSelectedBooking(booking)}
               />
@@ -516,7 +555,7 @@ export function AdminBookingsScreen({
       </ScrollView>
 
       <BookingDetailsModal
-        booking={selectedBooking}
+        booking={selectedBookingWithMarkers}
         grantedPermissions={grantedPermissions}
         onClose={() => setSelectedBooking(null)}
         onBookingChanged={(nextBooking) => {
@@ -605,6 +644,7 @@ function BookingRow({
         <Text style={styles.productTitle} numberOfLines={1}>
           {productSummary(booking)}
         </Text>
+          <MobileBookingMarkerIcons icons={booking.markerIcons} size={20} maxItems={6} />
 
         <Text style={styles.customerText} numberOfLines={1}>
           {customer?.full_name || "Customer"}
@@ -1251,6 +1291,7 @@ function BookingDetailsModal({
               <Text style={styles.detailAddress}>
                 {addressText(booking) || "Address not available"}
               </Text>
+              <MobileBookingMarkerIcons icons={booking.markerIcons} size={28} />
             </View>
 
             <Text style={styles.detailSectionTitle}>Customer</Text>
