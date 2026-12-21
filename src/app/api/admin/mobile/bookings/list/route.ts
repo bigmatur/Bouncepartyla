@@ -105,6 +105,43 @@ export async function GET(request: Request) {
   const eventDate = String(searchParams.get("eventDate") || "").trim();
   const bookingId = String(searchParams.get("bookingId") || "").trim();
 
+  // Optional marker-only mode: no booking financial or customer data returned.
+  // Same authenticated staff/bookings.view boundary as the existing list.
+  if (searchParams.has("markerBookingIds")) {
+    const raw = String(searchParams.get("markerBookingIds") || "").split(",");
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (bookingId || eventDate || raw.length > 50 || raw.some(id => !uuid.test(id))) {
+      return NextResponse.json(
+        { success: false, error: "Invalid marker booking IDs." },
+        { status: 400 },
+      );
+    }
+    const ids = Array.from(new Set(raw.map(id => id.toLowerCase())));
+    try {
+      const inputs = await auth.service
+        .from("bookings")
+        .select("id, venue_type, generator_required, booking_modifiers(modifier_group_option_id)")
+        .in("id", ids);
+      if (inputs.error) throw new Error("Marker input lookup failed");
+
+      const rows = (inputs.data || []) as BookingMarkerInput[];
+      const resolved = await loadBookingMarkerIcons(auth.service, rows);
+      return NextResponse.json({
+        success: true,
+        data: {
+          bookings: rows.map(row => ({
+            id: row.id,
+            markerIcons: resolved.byBookingId.get(row.id) || [],
+          })),
+        },
+      });
+    } catch {
+      console.warn("[booking-marker-icons] mobile marker-only lookup unavailable");
+      return NextResponse.json({ success: true, data: { bookings: [] } });
+    }
+  }
+
+
   let query = auth.service
     .from("bookings")
     .select(`

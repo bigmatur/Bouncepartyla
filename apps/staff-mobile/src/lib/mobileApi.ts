@@ -980,6 +980,37 @@ export async function loadAdminBookingsFromMobile(params?: { eventDate?: string 
   };
 }
 
+export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly string[]) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const ids = [...new Set(bookingIds.filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
+  const chunks: string[][] = [];
+  for (let offset = 0; offset < ids.length; offset += 50) chunks.push(ids.slice(offset, offset + 50));
+
+  type MarkerRow = { id: string; markerIcons?: unknown };
+  const rows: MarkerRow[] = [];
+
+  // Limit parallel requests, and keep successful batches if another fails.
+  for (let offset = 0; offset < chunks.length; offset += 4) {
+    const batch = await Promise.all(chunks.slice(offset, offset + 4).map(async chunk => {
+      try {
+        const result = await authenticatedFetch<{
+          success: true;
+          data: { bookings: MarkerRow[] };
+        }>(`/api/admin/mobile/bookings/list?markerBookingIds=${encodeURIComponent(chunk.join(","))}`, {
+          method: "GET",
+        });
+        if (!result.success || !Array.isArray(result.data?.data?.bookings)) return [];
+        const allowed = new Set(chunk);
+        return result.data.data.bookings.filter(row => row && allowed.has(row.id));
+      } catch {
+        return [];
+      }
+    }));
+    rows.push(...batch.flat());
+  }
+  return rows;
+}
+
 export type MobileAdminBookingPaymentsResult = {
   booking: {
     id: string;
