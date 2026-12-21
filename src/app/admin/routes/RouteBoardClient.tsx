@@ -37,6 +37,8 @@ import {
   updateRouteStopDriverAction,
 } from "./actions";
 import GoogleAddressInput from "@/components/admin/GoogleAddressInput";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
+import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
 import { createClient as createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
@@ -1395,6 +1397,7 @@ function WindowEditor({
 
 function SortableStopCard({
   stop,
+  markerIcons,
   weatherByStopId,
   sequenceNumber,
   numberTone,
@@ -1413,6 +1416,7 @@ function SortableStopCard({
   canPersistBoardOrderOnSave,
 }: {
   stop: RouteStop;
+  markerIcons?: readonly BookingMarkerIcon[];
   weatherByStopId: Record<string, RouteWeatherForecast | null>;
   sequenceNumber: number | null;
   numberTone: "delivery" | "pickup" | "other";
@@ -1889,6 +1893,7 @@ const effectiveDeliveryDurationMin =
               <h3 className="route-card-title min-w-0 max-w-full break-words text-base font-semibold text-[#3e3a35]">
   <span className="hidden sm:inline">🏰 </span>{mainProductName(stop)}
 </h3>
+              <BookingMarkerIcons icons={markerIcons} size={20} />
 
               <form
                 action={quickUpdateRouteStopStatusAction}
@@ -2787,6 +2792,7 @@ type LiveDriverLocation = {
 
 export default function RouteBoardClient({
   stops,
+  markerIconsByBookingId = {},
   weatherByStopId,
   drivers,
   checklistItems,
@@ -2803,6 +2809,7 @@ export default function RouteBoardClient({
   liveDriverLocations = [],
 }: {
   stops: RouteStop[];
+  markerIconsByBookingId?: Record<string, BookingMarkerIcon[]>;
   weatherByStopId: Record<string, RouteWeatherForecast | null>;
   drivers: Driver[];
   checklistItems: ChecklistItem[];
@@ -4974,6 +4981,13 @@ setRouteSegmentsByChainId({});
                   <SortableStopCard
                     key={stop.id}
                     stop={stop}
+                    markerIcons={
+                      stop.booking_id &&
+                      !isBreakRouteStop(stop) &&
+                      ["delivery", "pickup"].includes(String(stop.stop_type || ""))
+                        ? markerIconsByBookingId[stop.booking_id]
+                        : undefined
+                    }
                     weatherByStopId={weatherByStopId}
                     sequenceNumber={
                       isBreakRouteStop(stop)

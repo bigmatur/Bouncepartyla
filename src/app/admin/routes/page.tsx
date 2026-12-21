@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 import { getUnifiedAccess } from "@/lib/auth/access";
 import {
   getRouteWeatherForecast,
@@ -213,6 +214,8 @@ async function fetchRouteStopsForRoutes(
         booking_number,
         status,
         marker_color,
+        venue_type,
+        generator_required,
         internal_notes,
         archived_at,
         event_date,
@@ -283,6 +286,8 @@ async function fetchRouteStopsForRoutes(
         booking_number,
         status,
         marker_color,
+        venue_type,
+        generator_required,
         internal_notes,
         event_date,
         event_start_time,
@@ -1131,6 +1136,41 @@ export default async function AdminRoutesPage({
 
   const modifiers = modifiersResult.error ? [] : modifiersResult.data || [];
 
+  // Only use booking relations from the existing RLS-scoped route stops.
+  // Catalog reads occur after the existing routes.view / active-user guard.
+  const routeMarkerInputs = new Map<string, BookingMarkerInput>();
+
+  for (const stop of stopsWithCompleteDurations) {
+    if (isBreakRouteStop(stop) ||
+        !["delivery", "pickup"].includes(String(stop.stop_type || ""))) continue;
+
+    const booking = Array.isArray(stop.bookings) ? stop.bookings[0] : stop.bookings;
+    if (!booking?.id || booking.id !== stop.booking_id) continue;
+
+    if (!routeMarkerInputs.has(booking.id)) {
+      routeMarkerInputs.set(booking.id, {
+        id: booking.id,
+        venue_type: booking.venue_type,
+        generator_required: booking.generator_required,
+        booking_modifiers: [],
+      });
+    }
+  }
+
+  for (const modifier of modifiers) {
+    const input = routeMarkerInputs.get(modifier.booking_id);
+    if (input) {
+      input.booking_modifiers?.push({
+        modifier_group_option_id: modifier.modifier_group_option_id,
+      });
+    }
+  }
+
+  const { byBookingId: markerIconsByBookingId } = await loadBookingMarkerIcons(
+    privilegedSupabase,
+    Array.from(routeMarkerInputs.values()),
+  );
+
   const countableStops = stopsWithCompleteDurations.filter(
     (stop: any) => !isBreakRouteStop(stop),
   );
@@ -1313,6 +1353,7 @@ export default async function AdminRoutesPage({
 
       <RouteBoardClient
         stops={maskedStopsWithCompleteDurations}
+        markerIconsByBookingId={Object.fromEntries(markerIconsByBookingId)}
         weatherByStopId={weatherByStopId}
         drivers={drivers}
         checklistItems={maskedChecklistItems}
