@@ -49,8 +49,10 @@ import {
 } from "../features/routes/routeActions";
 
 import { supabase } from "../lib/supabase";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../components/MobileBookingMarkerIcons";
 import {
   collectDriverManualPaymentFromMobile,
+  loadDriverRouteMarkerIconsFromMobile,
   reportDriverPaymentNotCollectedFromMobile,
   type MobileDriverManualPaymentMethod,
   type MobileDriverPaymentNotCollectedReason,
@@ -392,6 +394,42 @@ const [
 
   const [route, setRoute] =
     useState<TodayDriverRoute | null>(null);
+
+  const [routeMarkerState, setRouteMarkerState] = useState<{
+    route: TodayDriverRoute;
+    icons: Map<string, MobileBookingMarkerIcon[]>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!route?.stops.length) {
+      setRouteMarkerState(null);
+      return;
+    }
+
+    let current = true;
+    // The existing route, weather and payment loaders remain independent.
+    // The marker endpoint independently verifies the driver's assignment.
+    setRouteMarkerState(null);
+    void loadDriverRouteMarkerIconsFromMobile(route.date).then(result => {
+      if (!current) return;
+      const icons = new Map<string, MobileBookingMarkerIcon[]>();
+      for (const stop of route.stops) {
+        if (!stop.booking_id || isBreakStop(stop)) continue;
+        icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
+      }
+      setRouteMarkerState({ route, icons });
+    }).catch(() => {
+      // An unavailable marker endpoint cannot block driver work.
+    });
+
+    return () => { current = false; };
+  }, [route]);
+
+  // Never render a late response against a newer route snapshot.
+  const markerIconsByStopId =
+    routeMarkerState && routeMarkerState.route === route
+      ? routeMarkerState.icons
+      : null;
 
   const [loading, setLoading] = useState(true);
 
@@ -2680,6 +2718,13 @@ useEffect(() => {
                 </Pressable>
               </View>
 
+              {!isBreakStop(activeStop) ? (
+                <MobileBookingMarkerIcons
+                  icons={markerIconsByStopId?.get(activeStop.id)}
+                  size={28}
+                />
+              ) : null}
+
               {activeStop.items_summary ? (
                 <View
                   style={
@@ -3368,6 +3413,14 @@ useEffect(() => {
                           </Text>
                           ) : null}
                         </View>
+
+                        {!isBreak ? (
+                          <MobileBookingMarkerIcons
+                            icons={markerIconsByStopId?.get(stop.id)}
+                            size={20}
+                            maxItems={6}
+                          />
+                        ) : null}
 
                         {!isBreak && stop.weather ? (
                           <Text
