@@ -77,6 +77,7 @@ export const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     children: [
       { label: "Catalog overview", href: "/admin/catalog", icon: "◈", permission: "catalog.view" },
       { label: "Modifier Groups", href: "/admin/catalog/modifier-groups", icon: "◉", permission: "catalog.view" },
+      { label: "Icon Library", href: "/admin/catalog/icon-library", icon: "▧", permission: "catalog.view" },
       { label: "Inventory links", href: "/admin/catalog/inventory-links", icon: "↔", permission: "catalog.view" },
     ],
   },
