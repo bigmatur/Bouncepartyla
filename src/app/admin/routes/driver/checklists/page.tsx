@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 
 import { requireAdminUser } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import {
   quickToggleDriverChecklistItemAction,
   updateDriverRouteStopStatusAction,
@@ -553,6 +555,8 @@ export default async function DriverChecklistPage({
               `
               id,
               booking_number,
+              venue_type,
+              generator_required,
               event_date,
               event_start_time,
               event_end_time,
@@ -638,6 +642,8 @@ export default async function DriverChecklistPage({
               bookings (
                 id,
                 booking_number,
+                venue_type,
+                generator_required,
                 event_date,
                 event_start_time,
                 event_end_time,
@@ -833,6 +839,38 @@ export default async function DriverChecklistPage({
       modifiersByBookingId.set(bookingId, nestedModifiers);
     }
   }
+
+  // Resolve only current selected option rows, before legacy snapshot fallback.
+  // The existing checklist presentation below remains unchanged.
+  const checklistMarkerInputs = new Map<string, BookingMarkerInput>();
+  const canReadChecklistMarkers = (stop: any) =>
+    Boolean(access.user && access.isActive) &&
+    (isLockedDriverScope
+      ? Boolean(forcedDriverName) && stop.driver_name === forcedDriverName
+      : access.can("routes.view")) &&
+    ["delivery", "pickup"].includes(String(stop.stop_type || "").toLowerCase());
+
+  for (const stop of stops) {
+    if (!canReadChecklistMarkers(stop)) continue;
+
+    const bookingId = String(stop.booking_id || "");
+    const booking = bookingsById.get(bookingId);
+    if (!bookingId || booking?.id !== bookingId ||
+        checklistMarkerInputs.has(bookingId)) continue;
+
+    checklistMarkerInputs.set(bookingId, {
+      id: bookingId,
+      venue_type: booking.venue_type,
+      generator_required: booking.generator_required,
+      booking_modifiers: modifiersByBookingId.get(bookingId) || [],
+    });
+  }
+
+  const { byBookingId: checklistMarkerIconsByBookingId } =
+    await loadBookingMarkerIcons(
+      privilegedSupabase,
+      Array.from(checklistMarkerInputs.values()),
+    );
 
   for (const [bookingId, booking] of bookingsById.entries()) {
     const current = modifiersByBookingId.get(bookingId) || [];
@@ -1031,6 +1069,10 @@ export default async function DriverChecklistPage({
                     <h3 className="mt-3 text-2xl font-semibold text-[#1f1e1b]">
                       {customer?.full_name || stop.customer_name || "Customer"}
                     </h3>
+                    <BookingMarkerIcons
+                      icons={canReadChecklistMarkers(stop) ? checklistMarkerIconsByBookingId.get(bookingId) : undefined}
+                      className="mt-2"
+                    />
 
                     <div className="mt-1 text-sm font-semibold text-[#9a723e]">
                       {deliveryTimeLabel(stop)}
