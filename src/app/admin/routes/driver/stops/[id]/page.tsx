@@ -1,4 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { getUnifiedAccess } from "@/lib/auth/access";
+import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import {
   completeCurrentAndGoNextDriverStopAction,
   markDriverStopArrivedAction,
@@ -382,6 +386,8 @@ export default async function DriverStopPage({
       bookings (
         id,
         booking_number,
+        venue_type,
+        generator_required,
         balance_due,
         event_date,
         event_start_time,
@@ -441,6 +447,8 @@ export default async function DriverStopPage({
       bookings (
         id,
         booking_number,
+        venue_type,
+        generator_required,
         balance_due,
         event_date,
         event_start_time,
@@ -498,6 +506,8 @@ export default async function DriverStopPage({
       bookings (
         id,
         booking_number,
+        venue_type,
+        generator_required,
         balance_due,
         event_date,
         event_start_time,
@@ -719,6 +729,61 @@ export default async function DriverStopPage({
   const phone = phoneUrl(customer.phone);
   const maps = mapUrl(stop);
   const booking = getOne(stop.bookings);
+  // The booking and modifier inputs below come from existing user-scoped
+  // reads, not from a new privileged booking query.
+  let bookingMarkerIcons: BookingMarkerIcon[] = [];
+
+  if (booking?.id && booking.id === stop.booking_id &&
+      ["delivery", "pickup"].includes(String(stop.stop_type || "").toLowerCase())) {
+    try {
+      const access = await getUnifiedAccess(supabase);
+      let canReadMarkers = false;
+
+      if (access.user && access.isActive) {
+        if (access.role === "driver") {
+          // Never broaden a driver's stop scope for decorative metadata.
+          const driverName = String(stop.driver_name || "").trim();
+          if (driverName) {
+            const linked = await supabase
+              .from("route_drivers")
+              .select("name, active, deleted_at, auth_user_id, account_email")
+              .eq("name", driverName)
+              .maybeSingle();
+
+            const profile = linked.data;
+            const email = String(access.user.email || "").trim().toLowerCase();
+            const profileEmail = String(profile?.account_email || "").trim().toLowerCase();
+
+            canReadMarkers = !linked.error && Boolean(
+              profile &&
+              profile.active === true &&
+              !profile.deleted_at &&
+              (profile.auth_user_id === access.user.id ||
+                (email && profileEmail && email === profileEmail))
+            );
+          }
+        } else {
+          canReadMarkers = access.can("routes.view");
+        }
+      }
+
+      if (canReadMarkers) {
+        const { byBookingId } = await loadBookingMarkerIcons(
+          createServiceClient(),
+          [{
+            id: booking.id,
+            venue_type: booking.venue_type,
+            generator_required: booking.generator_required,
+            booking_modifiers: modifiers,
+          }],
+        );
+        bookingMarkerIcons = byBookingId.get(booking.id) || [];
+      }
+    } catch {
+      console.warn("[booking-marker-icons] driver stop markers unavailable");
+    }
+  }
+
   const bookingBalanceDue = Number(booking?.balance_due || 0);
   const normalizedBookingBalance = Number.isFinite(bookingBalanceDue)
     ? Math.max(bookingBalanceDue, 0)
@@ -804,6 +869,7 @@ export default async function DriverStopPage({
             <h2 className="mt-4 text-3xl font-semibold tracking-tight text-[#1f1e1b]">
               {mainProductName(stop)}
             </h2>
+            <BookingMarkerIcons icons={bookingMarkerIcons} className="mt-2" />
 
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <div className="rounded-2xl bg-white p-4 ring-1 ring-[#eee5d9]">
