@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerIcon, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 
 export const dynamic = "force-dynamic";
 
@@ -164,7 +165,38 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: result.error.message }, { status: 400 });
   }
 
-  const bookings = (result.data || []).map((row: any) => sanitizeBooking(row, auth.access));
+  const rows = result.data || [];
+  let markerIconsByBookingId = new Map<string, BookingMarkerIcon[]>();
+
+  if (rows.length > 0) {
+    try {
+      // Enrich only bookings already returned by the existing authorized query.
+      // Keep this separate so an unavailable marker schema cannot break the list.
+      const ids = [...new Set(rows.map(row => row.id))];
+      const markerInputs: BookingMarkerInput[] = [];
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const markerResult = await auth.service
+          .from("bookings")
+          .select("id, venue_type, generator_required, booking_modifiers(modifier_group_option_id)")
+          .in("id", ids.slice(offset, offset + 100));
+
+        if (markerResult.error) throw new Error("Marker input lookup failed");
+        for (const row of markerResult.data || []) {
+          markerInputs.push(row as BookingMarkerInput);
+        }
+      }
+
+      const resolved = await loadBookingMarkerIcons(auth.service, markerInputs);
+      markerIconsByBookingId = resolved.byBookingId;
+    } catch {
+      console.warn("[booking-marker-icons] mobile booking markers unavailable");
+    }
+  }
+
+  const bookings = rows.map((row: any) => ({
+    ...sanitizeBooking(row, auth.access),
+    markerIcons: markerIconsByBookingId.get(row.id) || [],
+  }));
 
   return NextResponse.json({
     success: true,
