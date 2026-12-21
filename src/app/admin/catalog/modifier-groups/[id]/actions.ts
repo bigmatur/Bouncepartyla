@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { resolveMarkerIconSelection } from "@/lib/catalog/modifier-marker-icons";
 
 const BUCKET_NAME = "catalog-images";
 
@@ -304,6 +305,9 @@ export async function createModifierGroupOptionAction(formData: FormData) {
   }
 
   const markerColor = resolveOptionMarkerColor(formData);
+  const markerIconId = await resolveMarkerIconSelection({
+    supabase, formData, groupId,
+  });
 
   const payload: Record<string, any> = {
     modifier_group_id: groupId,
@@ -321,6 +325,10 @@ export async function createModifierGroupOptionAction(formData: FormData) {
 
   if (markerColor) {
     payload.marker_color = markerColor;
+  }
+
+  if (markerIconId !== undefined) {
+    payload.marker_icon_id = markerIconId;
   }
 
   let { error } = await supabase
@@ -371,6 +379,9 @@ export async function updateModifierGroupOptionAction(formData: FormData) {
   const inventoryBehavior = getInventoryBehavior(formData);
 
   const markerColor = resolveOptionMarkerColor(formData);
+  const markerIconId = await resolveMarkerIconSelection({
+    supabase, formData, groupId, optionId,
+  });
 
   const payload: Record<string, any> = {
     option_name: optionName,
@@ -385,6 +396,10 @@ export async function updateModifierGroupOptionAction(formData: FormData) {
     sort_order: getNumber(formData, "sortOrder", 100),
     updated_at: new Date().toISOString(),
   };
+
+  if (markerIconId !== undefined) {
+    payload.marker_icon_id = markerIconId;
+  }
 
   let { error } = await supabase
     .from("modifier_group_options")

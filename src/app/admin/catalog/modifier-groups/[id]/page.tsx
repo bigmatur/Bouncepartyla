@@ -1,6 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import ModifierGroupSelectionFields from "./ModifierGroupSelectionFields";
 import SafePhotoUploadForm from "@/components/admin/SafePhotoUploadForm";
+import MarkerIconField from "./MarkerIconField";
+import { loadMarkerIconChoices } from "@/lib/catalog/modifier-marker-icons";
 import {
   connectProductToGroupAction,
   createModifierGroupOptionAction,
@@ -178,6 +180,7 @@ export default async function ModifierGroupDetailPage({
 
   const group = groupResult.data;
   const options = optionsResult.data || [];
+  const markerIcons = await loadMarkerIconChoices(supabase);
   const inventoryItems = (inventoryItemsResult.data || []).filter(
     (item: any) => item.active !== false
   );
@@ -207,6 +210,11 @@ export default async function ModifierGroupDetailPage({
 
   return (
     <div className="space-y-6">
+      {!markerIcons.available && (
+        <p className="rounded-2xl border border-[#eee5d9] bg-[#fcfaf7] p-3 text-sm text-[#6c6258]">
+          Icon Library is unavailable. Existing icon assignments will not be changed.
+        </p>
+      )}
       <section className="overflow-hidden rounded-[30px] border border-black/5 bg-white shadow-[0_10px_35px_rgba(0,0,0,0.035)]">
         <div className="grid gap-0 xl:grid-cols-[1fr_360px]">
           <div className="p-6">
@@ -508,6 +516,12 @@ export default async function ModifierGroupDetailPage({
                 </Field>
               </div>
 
+              {markerIcons.available && (
+                <MarkerIconField
+                  choices={markerIcons.choices}
+                />
+              )}
+
               <div className="grid gap-4 md:grid-cols-[220px_1fr]">
                 <Field label="Marker color (optional)">
                   <Input
@@ -706,6 +720,14 @@ export default async function ModifierGroupDetailPage({
                             />
                           </Field>
                         </div>
+
+                        {markerIcons.available && (
+                          <MarkerIconField
+                            key={String(option.id) + ":" + String(option.marker_icon_id || "")}
+                            choices={markerIcons.choices}
+                            currentId={option.marker_icon_id || null}
+                          />
+                        )}
 
                         <div className="grid gap-4 md:grid-cols-[220px_1fr]">
                           <Field label="Marker color (optional)">
