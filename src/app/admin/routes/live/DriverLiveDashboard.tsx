@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { DriverDashboardItem } from "./loadDriverLiveDashboardData";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 
 declare global {
   interface Window {
@@ -810,6 +811,7 @@ export default function DriverLiveDashboard({
                       <div className="mt-2 text-sm font-semibold text-[#1f1e1b]">
                         {selectedDriver.currentStop.title}
                       </div>
+                      <BookingMarkerIcons icons={selectedDriver.currentStop.markerIcons} size={20} className="mt-1" />
                       <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#6c6258]">
                         {selectedDriver.currentStop.address || "No address"}
                       </div>
@@ -1151,6 +1153,7 @@ export default function DriverLiveDashboard({
                       <div className="mt-2 text-sm font-semibold leading-5 text-[#1f1e1b]">
                         {driver.currentStop.title}
                       </div>
+                      <BookingMarkerIcons icons={driver.currentStop.markerIcons} size={20} className="mt-1" />
 
                       <div className="mt-1 text-xs font-semibold text-[#9a723e]">
                         Board: {formatTime(driver.currentStop.scheduled_start_time)} —{" "}

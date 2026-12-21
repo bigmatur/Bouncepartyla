@@ -3,6 +3,7 @@ import "server-only";
 import { getGoogleDrivingDistanceMiles } from "@/lib/maps/google-distance";
 import { bookingItemsProductSummary } from "@/lib/booking/booking-items-summary";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerIcon, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 
 export type DriverDashboardItem = {
   id: string;
@@ -44,6 +45,7 @@ export type DriverDashboardItem = {
     id: string;
     sequence_number: number;
     title: string;
+    markerIcons?: BookingMarkerIcon[];
     stop_type: string | null;
     status: string | null;
     address: string;
@@ -56,6 +58,7 @@ export type DriverDashboardItem = {
     id: string;
     sequence_number: number | null;
     title: string;
+    markerIcons?: BookingMarkerIcon[];
     stop_type: string | null;
     status: string | null;
     address: string;
@@ -310,8 +313,9 @@ async function getEtaWithCache({
 export async function loadDriverLiveDashboardData(params: {
   supabase: any;
   selectedDate: string;
+  includeBookingMarkers?: boolean;
 }) {
-  const { supabase, selectedDate } = params;
+  const { supabase, selectedDate, includeBookingMarkers = false } = params;
   const privilegedSupabase = createServiceClient();
 
   const driversResult = await privilegedSupabase
@@ -424,6 +428,46 @@ export async function loadDriverLiveDashboardData(params: {
   const allStops = stopsResult.data || [];
   const routeStops = allStops.filter((stop: any) => !isBreakStop(stop));
 
+  let markerIconsByBookingId = new Map<string, BookingMarkerIcon[]>();
+
+  if (includeBookingMarkers) {
+    try {
+      const visibleDrivers = new Set(
+        drivers
+          .map((driver: any) => String(driver.name || "").toLowerCase())
+          .filter((name: string) => name && name !== "unassigned"),
+      );
+      const bookingIds = Array.from(new Set<string>(
+        routeStops
+          .filter((stop: any) => visibleDrivers.has(String(stop.driver_name || "").toLowerCase()))
+          .map((stop: any) => {
+            const booking = getOne(stop.bookings);
+            return booking?.id && booking.id === stop.booking_id ? String(booking.id) : "";
+          })
+          .filter(Boolean),
+      ));
+
+      // Bound each request and use only bookings already present in this dashboard.
+      const resultParts = await Promise.all(
+        Array.from({ length: Math.ceil(bookingIds.length / 100) }, (_, index) =>
+          privilegedSupabase.from("bookings")
+            .select("id,venue_type,generator_required,booking_modifiers(modifier_group_option_id)")
+            .in("id", bookingIds.slice(index * 100, index * 100 + 100)),
+        ),
+      );
+
+      if (resultParts.some(result => result.error)) {
+        console.warn("[booking-marker-icons] live booking lookup unavailable");
+      } else {
+        const markerInputs = resultParts.flatMap(result => result.data || []) as BookingMarkerInput[];
+        const resolved = await loadBookingMarkerIcons(privilegedSupabase, markerInputs);
+        markerIconsByBookingId = resolved.byBookingId;
+      }
+    } catch {
+      console.warn("[booking-marker-icons] live dashboard markers unavailable");
+    }
+  }
+
   const dashboardDrivers: DriverDashboardItem[] = await Promise.all(
     drivers
       .filter(
@@ -442,6 +486,7 @@ export async function loadDriverLiveDashboardData(params: {
           id: stop.id,
           sequence_number: index + 1,
           title: mainProductName(stop),
+          markerIcons: markerIconsByBookingId.get(stop.booking_id) || [],
           stop_type: stop.stop_type,
           status: stop.status,
           address: stopAddress(stop),
@@ -501,6 +546,7 @@ export async function loadDriverLiveDashboardData(params: {
                   stopsWithSequence.find((item: any) => item.id === currentStop.id)
                     ?.sequence_number || null,
                 title: mainProductName(currentStop),
+                markerIcons: markerIconsByBookingId.get(currentStop.booking_id) || [],
                 stop_type: currentStop.stop_type,
                 status: currentStop.status,
                 address: stopAddress(currentStop),
