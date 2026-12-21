@@ -939,6 +939,17 @@ export async function loadDriverRouteWeatherFromMobile(date: string) {
   };
 }
 
+export async function loadDriverRouteMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+  const result = await authenticatedFetch<{
+    success: true;
+    data: Record<string, unknown>;
+  }>(`/api/mobile/driver/marker-icons?date=${encodeURIComponent(date)}`, {
+    method: "GET",
+  });
+  if (!result.success) return {};
+  return result.data?.data || {};
+}
+
 export type MobileAdminBookingsListResult = {
   bookings: any[];
   permissions: {
