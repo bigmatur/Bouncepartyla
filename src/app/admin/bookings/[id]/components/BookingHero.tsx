@@ -1,4 +1,6 @@
 import { updateBookingMarkerColorAction } from "../../marker-color-actions";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
+import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 
 type BookingHeroProps = {
   bookingId: string;
@@ -11,6 +13,7 @@ type BookingHeroProps = {
   primaryPhoto: string | null;
   markerColor: string;
   markerLabel: string;
+  markerIcons?: readonly BookingMarkerIcon[];
 };
 
 export default function BookingHero({
@@ -24,6 +27,7 @@ export default function BookingHero({
   primaryPhoto,
   markerColor,
   markerLabel,
+  markerIcons,
 }: BookingHeroProps) {
   return (
     <section className="min-w-0 overflow-hidden rounded-[22px] border border-black/5 bg-white shadow-[0_8px_28px_rgba(0,0,0,0.04)] sm:rounded-[30px] sm:shadow-[0_10px_35px_rgba(0,0,0,0.035)]">
@@ -75,6 +79,10 @@ export default function BookingHero({
             <div className="mt-0.5 line-clamp-2 text-xs leading-5 text-[#746b63] sm:text-sm">
               {fullAddress}
             </div>
+            <BookingMarkerIcons
+              icons={markerIcons}
+              className="mt-2"
+            />
           </div>
 
           <div className="col-span-2 mt-1 grid grid-cols-4 gap-2 xl:col-span-1 xl:mt-0 xl:flex xl:max-w-[360px] xl:flex-wrap xl:justify-end">

@@ -21,6 +21,9 @@ import BookingDiscountEditor from "./BookingDiscountEditor";
 import BookingDangerZone from "./BookingDangerZone";
 import CompletionLinkBanner from "./CompletionLinkBanner";
 import BookingHero from "./components/BookingHero";
+import { createServiceClient } from "@/lib/supabase/service";
+import { requireStaffPermission } from "@/lib/auth/permission-guards";
+import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 
 type PageProps = {
   params: Promise<{
@@ -262,6 +265,8 @@ export default async function BookingDetailsPage(props: PageProps) {
         setup_address,
         setup_state,
         setup_zip,
+        venue_type,
+        generator_required,
         internal_notes,
         subtotal,
         delivery_fee,
@@ -494,6 +499,26 @@ export default async function BookingDetailsPage(props: PageProps) {
   const bookingModifiers = bookingModifiersResult.data || [];
   const markerColor = getBookingMarkerColor(booking, bookingModifiers);
   const markerLabel = getBookingMarkerLabel(booking, bookingModifiers);
+
+  let bookingMarkerIcons: BookingMarkerIcon[] = [];
+
+  try {
+    await requireStaffPermission(supabase, "bookings.view");
+
+    const { byBookingId } = await loadBookingMarkerIcons(
+      createServiceClient(),
+      [{
+        id: booking.id,
+        venue_type: booking.venue_type,
+        generator_required: booking.generator_required,
+        booking_modifiers: bookingModifiers,
+      }],
+    );
+
+    bookingMarkerIcons = byBookingId.get(booking.id) || [];
+  } catch {
+    console.warn("[booking-marker-icons] detail markers unavailable");
+  }
   const routeStopNotes = (routeStopNotesResult.data || []) as any[];
   const reservations = reservationsResult.data || [];
   const movements = movementsResult.data || [];
@@ -879,6 +904,7 @@ export default async function BookingDetailsPage(props: PageProps) {
         primaryPhoto={primaryPhoto || null}
         markerColor={markerColor}
         markerLabel={markerLabel}
+        markerIcons={bookingMarkerIcons}
       />
 
       {showSavedBanner && (
