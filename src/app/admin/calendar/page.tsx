@@ -2,6 +2,8 @@ import Link from "next/link";
 import { requireAdminPermission } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getBookingMarkerColor, getBookingMarkerLabel } from "@/lib/booking/marker-color";
+import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import { updateBookingMarkerColorAction } from "@/app/admin/bookings/marker-color-actions";
 import { formatTime, type TimeFormat } from "@/lib/date-time-format";
 
@@ -533,12 +535,24 @@ function ViewSwitcher({
   );
 }
 
+function getDayMarkerIcons(bookings: any[]): BookingMarkerIcon[] {
+  const icons = new Map<string, BookingMarkerIcon>();
+  for (const booking of bookings) {
+    for (const icon of (booking.markerIcons || []) as BookingMarkerIcon[]) {
+      if (!icons.has(icon.id)) icons.set(icon.id, icon);
+    }
+  }
+  return Array.from(icons.values());
+}
+
 function SmallBookingCard({
   booking,
   timeFormat,
+  markerSize = 16,
 }: {
   booking: any;
   timeFormat: TimeFormat;
+  markerSize?: 16 | 20 | 24;
 }) {
   const product = getBookingProduct(booking);
   const markerColor = getBookingMarkerColor(booking, booking.booking_modifiers || []);
@@ -556,6 +570,7 @@ function SmallBookingCard({
       <div className="mt-0.5 truncate text-[11px] text-[#6c6258]">
         {booking.customers?.full_name || "No client"}
       </div>
+      <BookingMarkerIcons icons={booking.markerIcons} size={markerSize} className="mt-1" />
     </Link>
   );
 }
@@ -631,6 +646,7 @@ function LargeBookingCard({
           <div className="mt-1 truncate text-sm text-[#6c6258]">
             {booking.customers?.full_name || "No client"}
           </div>
+          <BookingMarkerIcons icons={booking.markerIcons} className="mt-1" />
         </div>
       </div>
 
@@ -728,6 +744,7 @@ function MonthView({
                 ) : (
                   <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#e6ddd3]" />
                 )}
+                <BookingMarkerIcons icons={getDayMarkerIcons(dayBookings)} size={16} maxItems={2} className="mt-1 justify-center" />
               </Link>
             );
           })}
@@ -948,6 +965,7 @@ function WeekView({
                             <div className="mt-0.5 truncate text-xs text-[#6c6258]">
                               {booking.customers?.full_name || "No client"}
                             </div>
+                            <BookingMarkerIcons icons={booking.markerIcons} size={20} className="mt-1" />
                             <div className="mt-1 flex items-center justify-between gap-2">
                               <span
                                 className={[
@@ -1047,6 +1065,7 @@ function WeekView({
                         <div className="space-y-2">
                           {hourBookings.map((booking: any) => (
                             <SmallBookingCard
+                              markerSize={20}
                               key={booking.id}
                               booking={booking}
                               timeFormat={timeFormat}
@@ -1176,6 +1195,7 @@ function DayView({
                   return (
                     <Link
                       key={item.booking.id}
+                      title={(item.booking.markerIcons as BookingMarkerIcon[] | undefined)?.map(icon => icon.label).join(" · ") || undefined}
                       href={`/admin/bookings/${item.booking.id}`}
                       className="pointer-events-auto absolute overflow-hidden rounded-xl border px-2 py-1 shadow-sm"
                       style={{
@@ -1208,6 +1228,7 @@ function DayView({
                       <div className="hidden text-[9px] text-[#6c6258] sm:block">
                         {item.booking.customers?.full_name || "No client"}
                       </div>
+                      <BookingMarkerIcons icons={item.booking.markerIcons} size={16} className="mt-0.5" />
                     </Link>
                   );
                 })}
@@ -1300,6 +1321,7 @@ function DayView({
                     return (
                       <div
                         key={item.booking.id}
+                        title={(item.booking.markerIcons as BookingMarkerIcon[] | undefined)?.map(icon => icon.label).join(" · ") || undefined}
                         className="day-schedule-card pointer-events-auto absolute overflow-hidden rounded-2xl border p-2.5 shadow-sm"
                         style={{
                           top: `${item.top + 4}px`,
@@ -1391,6 +1413,7 @@ function DayView({
                             Save
                           </button>
                         </form>
+                        <BookingMarkerIcons icons={item.booking.markerIcons} size={20} className="mt-1" />
                       </div>
                     );
                   })}
@@ -1459,6 +1482,8 @@ export default async function AdminCalendarPage(props: PageProps) {
       total_amount,
       balance_due,
       marker_color,
+      venue_type,
+      generator_required,
       setup_city,
       setup_zip,
       internal_notes,
@@ -1502,7 +1527,7 @@ export default async function AdminCalendarPage(props: PageProps) {
 
   const timeFormat: TimeFormat = settingsResult.data?.time_format === "24h" ? "24h" : "12h";
 
-  const bookings = (bookingsResult.data || []).filter((booking: any) => {
+  const visibleBookings = (bookingsResult.data || []).filter((booking: any) => {
     const isUnpaidCustomerCheckoutHold =
       String(booking.booking_source || "").toLowerCase() === "customer_self_service" &&
       String(booking.status || "").toLowerCase() === "pending_deposit" &&
@@ -1511,6 +1536,14 @@ export default async function AdminCalendarPage(props: PageProps) {
 
     return !isUnpaidCustomerCheckoutHold;
   });
+
+  const { byBookingId: markerIconsByBookingId } =
+    await loadBookingMarkerIcons(privilegedSupabase, visibleBookings);
+
+  const bookings = visibleBookings.map((booking: any) => ({
+    ...booking,
+    markerIcons: markerIconsByBookingId.get(booking.id) || [],
+  }));
 
   const rangeBookings = bookings.filter((booking: any) => {
     return (
