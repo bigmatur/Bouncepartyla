@@ -1,5 +1,6 @@
 import { requireAdminUser } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadDriverOperationalOptionDetails } from "@/lib/booking/driver-operational-option-details";
 import DriverRouteApp from "./DriverRouteApp";
 import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
@@ -339,8 +340,14 @@ export default async function DriverRoutePage({
     privilegedSupabase,
     Array.from(driverMarkerInputs.values()),
   );
+  const optionDetailsByStopId = await loadDriverOperationalOptionDetails(
+    supabase, createServiceClient, access, selectedDate, stops.filter(canReadStopMarkers),
+  );
+
   const stopsWithMarkerIcons = stops.map((stop: any) => ({
     ...stop,
+    optionDetails: optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
+      ? optionDetailsByStopId[stop.id]?.details : undefined,
     markerIcons: canReadStopMarkers(stop)
       ? markerIconsByBookingId.get(stop.booking_id) || []
       : [],

@@ -2,6 +2,9 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getUnifiedAccess } from "@/lib/auth/access";
 import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import { loadDriverOperationalOptionDetails } from "@/lib/booking/driver-operational-option-details";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import {
   completeCurrentAndGoNextDriverStopAction,
@@ -732,11 +735,17 @@ export default async function DriverStopPage({
   // The booking and modifier inputs below come from existing user-scoped
   // reads, not from a new privileged booking query.
   let bookingMarkerIcons: BookingMarkerIcon[] = [];
+  let operationalOptionDetails: OperationalOptionDetail[] = [];
 
   if (booking?.id && booking.id === stop.booking_id &&
       ["delivery", "pickup"].includes(String(stop.stop_type || "").toLowerCase())) {
     try {
       const access = await getUnifiedAccess(supabase);
+      const optionDetailsByStopId = await loadDriverOperationalOptionDetails(
+        supabase, createServiceClient, access, String(stop.stop_date || ""), [stop],
+      );
+      const entry = optionDetailsByStopId[stop.id];
+      operationalOptionDetails = entry?.bookingId === stop.booking_id ? entry.details : [];
       let canReadMarkers = false;
 
       if (access.user && access.isActive) {
@@ -870,6 +879,7 @@ export default async function DriverStopPage({
               {mainProductName(stop)}
             </h2>
             <BookingMarkerIcons icons={bookingMarkerIcons} className="mt-2" />
+            <BookingOperationalOptionDetails details={operationalOptionDetails} />
 
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <div className="rounded-2xl bg-white p-4 ring-1 ring-[#eee5d9]">

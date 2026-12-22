@@ -1,5 +1,7 @@
 "use client";
 
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 import { useEffect, useMemo, useState, useTransition } from "react";
@@ -38,6 +40,7 @@ type DriverStop = {
   sort_order: number | null;
   markerColor?: string | null;
   markerIcons?: readonly BookingMarkerIcon[];
+  optionDetails?: readonly OperationalOptionDetail[];
   bookings?: any;
 };
 
@@ -2344,6 +2347,12 @@ export default function DriverRouteApp({
                       )}
                     </div>
 
+                    {Boolean(activeStop.optionDetails?.length) && (
+                      <div className="mt-1 line-clamp-2 break-words text-xs font-semibold text-[#6c6258]">
+                        Option details ({activeStop.optionDetails!.length}) · {activeStop.optionDetails![0].text}
+                      </div>
+                    )}
+
                     <div className="mt-1 text-sm font-semibold leading-5 text-[#9a723e]">
                       {routeTimeLabel(
                         activeStop,
@@ -2679,6 +2688,11 @@ export default function DriverRouteApp({
                           {!breakStop && (
                             <BookingMarkerIcons icons={stop.markerIcons} size={20} className="mt-1" />
                           )}
+                          {!breakStop && Boolean(stop.optionDetails?.length) && (
+                            <div className="mt-1 line-clamp-2 break-words text-xs font-semibold text-[#6c6258]">
+                              Option details ({stop.optionDetails!.length}) · {stop.optionDetails![0].text}
+                            </div>
+                          )}
 
                           <div className="mt-0.5 line-clamp-2 text-[12px] font-semibold leading-4 text-[#9a723e] sm:text-sm sm:leading-5">
                             {routeTimeLabel(
@@ -2733,6 +2747,7 @@ export default function DriverRouteApp({
 
                       {expanded && (
                         <div className="border-t border-[#eee5d9] bg-[#fcfaf7] px-4 py-3">
+                          {!breakStop && <BookingOperationalOptionDetails details={stop.optionDetails} />}
                           <div className="grid gap-2 text-sm">
                             {breakStop ? (
                               <>

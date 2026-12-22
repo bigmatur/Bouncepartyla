@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { requireAdminUser } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
+import { loadDriverOperationalOptionDetails } from "@/lib/booking/driver-operational-option-details";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import {
   quickToggleDriverChecklistItemAction,
@@ -872,6 +874,10 @@ export default async function DriverChecklistPage({
       Array.from(checklistMarkerInputs.values()),
     );
 
+  const optionDetailsByStopId = await loadDriverOperationalOptionDetails(
+    supabase, createServiceClient, access, selectedDate, stops.filter(canReadChecklistMarkers),
+  );
+
   for (const [bookingId, booking] of bookingsById.entries()) {
     const current = modifiersByBookingId.get(bookingId) || [];
 
@@ -1073,6 +1079,12 @@ export default async function DriverChecklistPage({
                       icons={canReadChecklistMarkers(stop) ? checklistMarkerIconsByBookingId.get(bookingId) : undefined}
                       className="mt-2"
                     />
+                    {optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id &&
+                      Boolean(optionDetailsByStopId[stop.id]?.details.length) && (
+                        <div className="mt-2 break-words text-xs font-semibold text-[#6c6258]">
+                          Option details ({optionDetailsByStopId[stop.id].details.length})
+                        </div>
+                      )}
 
                     <div className="mt-1 text-sm font-semibold text-[#9a723e]">
                       {deliveryTimeLabel(stop)}
@@ -1108,6 +1120,10 @@ export default async function DriverChecklistPage({
               </summary>
 
               <div className="space-y-5 border-t border-[#eee5d9] p-5">
+                <BookingOperationalOptionDetails details={
+                  optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
+                    ? optionDetailsByStopId[stop.id]?.details : undefined
+                } />
                 <div className="flex flex-wrap gap-2">
                   {maps && (
                     <a
