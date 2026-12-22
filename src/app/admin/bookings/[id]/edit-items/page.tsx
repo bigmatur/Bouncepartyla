@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { editTextKey } from '@/lib/booking/edit-option-text';
 import BookingItemsEditForm from "./BookingItemsEditForm";
 
 type PageProps = {
@@ -209,6 +210,11 @@ export default async function EditBookingItemsPage(props: PageProps) {
               option.label ||
               option.title ||
               "Option",
+            customTextEnabled: option.custom_text_enabled === true,
+            customTextRequired: option.custom_text_required === true,
+            customTextLabel: option.custom_text_label || null,
+            customTextPlaceholder: option.custom_text_placeholder || null,
+            customTextMaxLength: option.custom_text_max_length ?? 250,
             priceDelta: Number(option.price_delta || 0),
             inventoryItemId: option.inventory_item_id,
             inventoryQuantity: Number(option.inventory_quantity || 1),
@@ -262,6 +268,7 @@ export default async function EditBookingItemsPage(props: PageProps) {
     );
 
     return {
+      originalItemId: String(item.id),
       productId: String(item.product_id),
       quantity: Math.max(1, qty),
       unitPrice: Number.isFinite(unit) ? unit : 0,
@@ -284,6 +291,7 @@ export default async function EditBookingItemsPage(props: PageProps) {
     itemIndex: number;
     groupId: string;
     optionId: string;
+    customText?: string;
   }> = [];
 
   const optionRowsByProduct = new Map<
@@ -517,6 +525,38 @@ export default async function EditBookingItemsPage(props: PageProps) {
     }
   }
 
+  // Never silently discard historic text attached to an unrepresentable option.
+  const selectionByKey = new Map(initialModifierSelections.map(row => [
+    editTextKey(row.itemIndex, row.groupId, row.optionId), row,
+  ]));
+  const seenTextKeys = new Set<string>();
+  const existingCounts = new Map<string, number>();
+  for (const row of bookingModifiers) {
+    const key = editTextKey(String(row.booking_item_id || ""), String(row.modifier_group_id || ""), String(row.modifier_group_option_id || ""));
+    existingCounts.set(key, (existingCounts.get(key) || 0) + 1);
+  }
+  for (const row of bookingModifiers) {
+    if (row.custom_text == null || row.custom_text === "") continue;
+    const itemIndex = itemIndexByBookingItemId.get(String(row.booking_item_id || ""));
+    const groupId = String(row.modifier_group_id || "");
+    const optionId = String(row.modifier_group_option_id || "");
+    const key = editTextKey(itemIndex ?? -1, groupId, optionId);
+    const selection = selectionByKey.get(key);
+    const existingKey = editTextKey(String(row.booking_item_id || ""), groupId, optionId);
+    if (!selection || seenTextKeys.has(key) || existingCounts.get(existingKey) !== 1 ||
+        typeof row.custom_text !== "string") {
+      return (
+        <section className="rounded-2xl border border-red-200 bg-white p-6 text-sm text-red-800">
+          Existing option text cannot be safely matched to an active catalog option.
+          Editing is blocked to prevent data loss. Contact an administrator.
+          <a className="ml-2 underline" href={`/admin/bookings/${bookingId}`}>Back to booking</a>
+        </section>
+      );
+    }
+    selection.customText = row.custom_text;
+    seenTextKeys.add(key);
+  }
+
   return (
     <div className="space-y-6">
       <BookingItemsEditForm
@@ -526,6 +566,7 @@ export default async function EditBookingItemsPage(props: PageProps) {
         categories={categories as any[]}
         modifierGroups={modifierGroups as any[]}
         initialItems={initialItems.map((item) => ({
+          originalItemId: item.originalItemId,
           productId: item.productId,
           quantity: item.quantity,
           unitPrice: item.unitPrice,

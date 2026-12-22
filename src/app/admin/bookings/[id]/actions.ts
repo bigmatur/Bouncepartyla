@@ -22,6 +22,7 @@ import {
   resolveAuthoritativeModifierInventorySelections,
   type ModifierInventorySelectionInput,
 } from "@/lib/booking/modifier-inventory-resolver";
+import { editTextKey, validateEditOptionTexts } from '@/lib/booking/edit-option-text';
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 
 function getString(formData: FormData, key: string) {
@@ -1141,6 +1142,7 @@ async function insertBookingModifiersWithFallback(params: {
     trackInventory: boolean;
   }>;
   preResolvedLegacyModifierIdByOptionId?: Map<string, string>;
+  customTexts: Map<string, string>;
 }) {
   const supabase = await createClient();
 
@@ -1189,6 +1191,9 @@ async function insertBookingModifiersWithFallback(params: {
       // Preserve the selected option and inventory relationship.
       modifier_group_id: item.groupId,
       modifier_group_option_id: item.optionId,
+      ...(params.customTexts.has(editTextKey(item.itemIndex, item.groupId, item.optionId)) ? {
+        custom_text: params.customTexts.get(editTextKey(item.itemIndex, item.groupId, item.optionId)),
+      } : {}),
       inventory_item_id: item.inventoryItemId,
       inventory_quantity: item.inventoryQuantity * item.quantity,
       track_inventory: item.trackInventory,
@@ -1419,25 +1424,21 @@ export async function updateBookingItemsAction(formData: FormData) {
 
   const modifiers = parseBookingModifiersForEdit(formData);
 
-  const existingModifierRowsResult = await supabase
-    .from("booking_modifiers")
-    .select(
-      "booking_item_id, modifier_group_id, modifier_group_option_id, booking_items!inner(product_id)"
-    )
-    .eq("booking_id", bookingId);
+  const [existingModifierRowsResult, existingItemsResult] = await Promise.all([
+    supabase.from("booking_modifiers").select("*").eq("booking_id", bookingId),
+    supabase.from("booking_items").select("id, product_id").eq("booking_id", bookingId),
+  ]);
 
-  if (existingModifierRowsResult.error) {
-    throw new Error(existingModifierRowsResult.error.message);
-  }
+  if (existingModifierRowsResult.error) throw new Error(existingModifierRowsResult.error.message);
+  if (existingItemsResult.error) throw new Error(existingItemsResult.error.message);
 
+  const existingProductByItem = new Map(
+    (existingItemsResult.data || []).map(row => [String(row.id), String(row.product_id)]),
+  );
   const legacySelectionKeys = new Set<string>();
 
   for (const row of existingModifierRowsResult.data || []) {
-    const bookingItem = Array.isArray((row as any).booking_items)
-      ? (row as any).booking_items[0]
-      : (row as any).booking_items;
-
-    const productId = String((bookingItem as any)?.product_id || "").trim();
+    const productId = String(existingProductByItem.get(String(row.booking_item_id || "")) || "").trim();
     const groupId = String((row as any).modifier_group_id || "").trim();
     const optionId = String((row as any).modifier_group_option_id || "").trim();
 
@@ -1473,6 +1474,13 @@ export async function updateBookingItemsAction(formData: FormData) {
     items,
     modifiers: modifierInputs,
     preserveLegacySelectionKeys: legacySelectionKeys,
+  });
+
+  // Complete text validation before rescheduling, deleting or recreating any rows.
+  const customTexts = await validateEditOptionTexts({
+    supabase, formData, items, modifiers: resolvedModifiers,
+    existingItems: existingItemsResult.data || [],
+    existingModifiers: existingModifierRowsResult.data || [],
   });
 
   const preflightLegacyModifierIdByOptionId = await resolveLegacyModifierIdsForOptions({
@@ -1630,6 +1638,7 @@ export async function updateBookingItemsAction(formData: FormData) {
   await insertBookingModifiersWithFallback({
     bookingId,
     preResolvedLegacyModifierIdByOptionId: preflightLegacyModifierIdByOptionId,
+    customTexts,
     modifiers: resolvedModifiers
       .map((modifier) => {
         const bookingItemId = bookingItemIdsByIndex.get(modifier.productSelectionIndex);
