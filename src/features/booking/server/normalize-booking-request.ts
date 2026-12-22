@@ -3,6 +3,7 @@ export type BookingItemSelectionInput = {
   quantity?: number | string | null;
   selectedModifierGroupOptionIds?: string[] | null;
   selectedModifierOptionQuantities?: Record<string, number> | null;
+  selectedModifierOptionTexts?: Record<string, string>;
 };
 
 export type BookingAvailabilityResult = {
@@ -16,6 +17,7 @@ export type NormalizedBookingItemRequest = {
   quantity: number;
   selectedModifierGroupOptionIds: string[];
   selectedModifierOptionQuantities: Record<string, number>;
+  selectedModifierOptionTexts?: Record<string, string>;
   reservedFrom?: string;
   reservedUntil?: string;
 };
@@ -65,6 +67,9 @@ export function normalizeBookingItemRequests(
       selectedModifierOptionQuantities: normalizeOptionQuantities(
         item?.selectedModifierOptionQuantities,
       ),
+      ...(item?.selectedModifierOptionTexts !== undefined ? {
+        selectedModifierOptionTexts: item.selectedModifierOptionTexts,
+      } : {}),
     }))
     .filter((item) => Boolean(item.productId));
 }

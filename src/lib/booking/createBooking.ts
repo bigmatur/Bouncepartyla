@@ -7,6 +7,7 @@ import {
   reserveInventoryForBooking,
 } from "./reserveInventory";
 import { getBookingMarkerColor } from "./marker-color";
+import { loadAndValidateCustomerOptionTexts } from "./customer-option-text";
 import { calculateCanonicalBookingPricing } from "@/lib/booking/canonical-pricing";
 
 export type CreateBookingItemInput = {
@@ -14,6 +15,7 @@ export type CreateBookingItemInput = {
   quantity?: number;
   selectedModifierGroupOptionIds?: string[];
   selectedModifierOptionQuantities?: Record<string, number>;
+  selectedModifierOptionTexts?: Record<string, string>;
   reservedFrom?: string;
   reservedUntil?: string;
 };
@@ -38,6 +40,7 @@ export type CreateBookingInput = {
   quantity?: number;
   selectedModifierGroupOptionIds?: string[];
   selectedModifierOptionQuantities?: Record<string, number>;
+  selectedModifierOptionTexts?: Record<string, string>;
   eventDate: string;
   eventStartTime?: string;
   eventEndTime?: string;
@@ -527,6 +530,7 @@ export async function createBooking(params: {
             quantity: input.quantity,
             selectedModifierGroupOptionIds: input.selectedModifierGroupOptionIds,
             selectedModifierOptionQuantities: input.selectedModifierOptionQuantities,
+            selectedModifierOptionTexts: input.selectedModifierOptionTexts,
             reservedFrom: input.reservedFrom,
             reservedUntil: input.reservedUntil,
           }]
@@ -647,6 +651,7 @@ export async function createBooking(params: {
     product: any;
     quantity: number;
     selectedOptions: any[];
+    customTexts: Map<string, string>;
     unitPrice: number;
     productSubtotal: number;
     modifiersTotal: number;
@@ -661,6 +666,14 @@ export async function createBooking(params: {
       selectedModifierGroupOptionIds: itemInput.selectedModifierGroupOptionIds || [],
       selectedModifierOptionQuantities: itemInput.selectedModifierOptionQuantities || {},
     });
+
+    // Customer checkout uses the same final selection as price/inventory.
+    // Legacy admin callers are not forced to provide text until their form is integrated.
+    const customTexts = input.provisionalCustomerCheckout || itemInput.selectedModifierOptionTexts !== undefined
+      ? await loadAndValidateCustomerOptionTexts(
+          supabase, selectedOptions.map(option => String(option.id)), itemInput.selectedModifierOptionTexts
+        )
+      : new Map<string, string>();
 
     const selectedModifierQuantitiesByModifierId = selectedOptions.reduce(
       (acc: Record<string, number>, option: any) => {
@@ -715,6 +728,7 @@ export async function createBooking(params: {
       product,
       quantity,
       selectedOptions,
+      customTexts,
       unitPrice,
       productSubtotal,
       modifiersTotal,
@@ -855,6 +869,9 @@ export async function createBooking(params: {
             modifier_id: modifier.id,
             modifier_group_id: option.modifier_group_id,
             modifier_group_option_id: option.id,
+            ...(prepared.customTexts.has(String(option.id)) ? {
+              custom_text: prepared.customTexts.get(String(option.id)),
+            } : {}),
             quantity: modifierQuantity,
             unit_price: unitPrice,
             subtotal: roundMoney(unitPrice * modifierQuantity),

@@ -1,6 +1,7 @@
 "use server";
 
 import { createHash } from "node:crypto";
+import { parseCustomerOptionTexts } from "@/lib/booking/customer-option-text";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 
@@ -158,6 +159,10 @@ function classifyBookingError(error: unknown): {
 } {
   const raw = normalizeActionErrorMessage(error);
   const lower = raw.toLowerCase();
+
+  if (lower.includes("custom text")) {
+    return { code: "validation", message: raw, focus: "modifiers" };
+  }
 
   if (
     lower.includes("not available") ||
@@ -611,26 +616,28 @@ export async function createCustomerBookingAction(formData: FormData) {
     indexedBookingItems.length > 0
       ? indexedBookingItems
       : [{ productId, quantity }];
-  const requestedItemsWithModifiers = normalizeBookingItemRequests(
-    requestedItems.map((item) => {
-      const itemModifiers = parseModifierSelectionsForProduct(
-        formData,
-        item.productId,
-      );
-
-      return {
-        productId: item.productId,
-        quantity: item.quantity,
-        selectedModifierGroupOptionIds: itemModifiers.optionIds,
-        selectedModifierOptionQuantities: itemModifiers.quantities,
-      };
-    }),
-  );
 
   let provisionalBookingId: string | null = null;
   let skipCleanupOnError = false;
 
   try {
+    const customTextsByProduct = parseCustomerOptionTexts(formData, requestedItems.map(item => item.productId));
+    const requestedItemsWithModifiers = normalizeBookingItemRequests(
+      requestedItems.map((item) => {
+        const itemModifiers = parseModifierSelectionsForProduct(
+          formData,
+          item.productId,
+        );
+
+        return {
+          productId: item.productId,
+          quantity: item.quantity,
+          selectedModifierGroupOptionIds: itemModifiers.optionIds,
+          selectedModifierOptionQuantities: itemModifiers.quantities,
+          selectedModifierOptionTexts: customTextsByProduct.get(item.productId),
+        };
+      }),
+    );
     const availabilityResults = await validateBookingItemsAvailability({
       supabase: createServiceClient(),
       items: requestedItemsWithModifiers,

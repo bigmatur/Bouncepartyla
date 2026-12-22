@@ -324,6 +324,11 @@ export default async function AccountBookNowPage({
             trackInventory: option.track_inventory !== false,
             active: option.active !== false,
             sortOrder: option.sort_order || 100,
+            customTextEnabled: option.custom_text_enabled === true,
+            customTextRequired: option.custom_text_required === true,
+            customTextLabel: option.custom_text_label ?? null,
+            customTextPlaceholder: option.custom_text_placeholder ?? null,
+            customTextMaxLength: option.custom_text_max_length ?? 250,
           })),
       };
     })
