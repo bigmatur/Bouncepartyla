@@ -24,7 +24,7 @@ import { validateBookingItemsAvailability } from "@/features/booking/server/vali
 import { insertBookingIdempotently } from "@/features/booking/server/booking-persistence";
 import { createBookingCompletionSession } from "@/features/booking/server/booking-completion-session";
 import { prepareAdminNewBookingSelection } from "@/lib/booking/admin-new-booking-selection";
-import { validateStaffOptionTexts } from "@/lib/booking/customer-option-text";
+import { bindMobileOptionTexts, validateStaffOptionTexts } from "@/lib/booking/customer-option-text";
 import {
   attachAvailabilityToBookingItems,
   groupModifierSelectionsByProductId,
@@ -4988,7 +4988,12 @@ export async function createMobileBookingAction(
       setupZip,
       discountAmount: discountAmountInput,
       products: mobileProducts as any,
-      modifiers: mobileModifiers as any,
+      modifiers: mobileModifiers.map(row => ({
+        productId: row?.productId,
+        groupId: row?.groupId,
+        optionId: row?.optionId,
+        quantity: row?.quantity,
+      })) as any,
     });
 
   if (prepared.pricing.ok !== true) {
@@ -4998,6 +5003,8 @@ export async function createMobileBookingAction(
         "Booking pricing is not ready.",
     );
   }
+
+  const mobileOptionTexts = bindMobileOptionTexts(mobileModifiers, prepared.trustedModifiers);
 
   const safeMobileDiscountAmount =
     prepared.pricing.discountAmount;
@@ -5183,6 +5190,10 @@ export async function createMobileBookingAction(
 
   prepared.trustedModifiers.forEach(
     (item, index) => {
+      const customText = mobileOptionTexts.get(index);
+      if (customText !== undefined) {
+        formData.set(`modifierCustomText_${index}`, customText);
+      }
       formData.set(
         `modifierProductId_${index}`,
         item.productId,

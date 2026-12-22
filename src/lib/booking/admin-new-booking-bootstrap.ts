@@ -654,6 +654,12 @@ export async function loadAdminNewBookingBootstrap(
                   option.title ||
                   "Option",
 
+                customTextEnabled: option.custom_text_enabled === true,
+                customTextRequired: option.custom_text_required === true,
+                customTextLabel: option.custom_text_label || null,
+                customTextPlaceholder: option.custom_text_placeholder || null,
+                customTextMaxLength: option.custom_text_max_length ?? 250,
+
                 description:
                   option.description,
 

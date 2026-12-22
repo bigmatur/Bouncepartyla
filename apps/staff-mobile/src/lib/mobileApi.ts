@@ -200,6 +200,11 @@ export type MobileNewBookingModifierOption = {
   inventoryQuantity?: number | null;
   trackInventory?: boolean;
   inventoryBehavior?: "reusable" | "consumable";
+  customTextEnabled?: boolean;
+  customTextRequired?: boolean;
+  customTextLabel?: string | null;
+  customTextPlaceholder?: string | null;
+  customTextMaxLength?: number;
   active?: boolean;
   sortOrder?: number | null;
 };
@@ -617,6 +622,7 @@ export async function createNewBookingFromMobile(params: {
     groupId: string;
     optionId: string;
     quantity: number;
+    customText?: string;
   }>;
   contract?: {
     accepted: boolean;

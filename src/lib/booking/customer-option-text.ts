@@ -133,3 +133,42 @@ export async function validateStaffOptionTexts(params: {
   }
   return result;
 }
+
+// Bind mobile text to the trusted product/group/option lines, never a client index.
+export function bindMobileOptionTexts(
+  rawRows: Array<Record<string, unknown>>,
+  trustedRows: Array<{ productId: string; groupId: string; optionId: string }>,
+): Map<number, string> {
+  const key = (row: { productId: unknown; groupId: unknown; optionId: unknown }) =>
+    JSON.stringify([row.productId, row.groupId, row.optionId]);
+  const trusted = new Map(trustedRows.map((row, index) => [key(row), index]));
+  const seen = new Set<string>();
+  const result = new Map<number, string>();
+  for (const row of rawRows) {
+    if (!row || typeof row !== "object") continue;
+    const hasText = Object.prototype.hasOwnProperty.call(row, "customText");
+    const ids = { productId: row.productId, groupId: row.groupId, optionId: row.optionId };
+    const normalized = {
+      productId: String(ids.productId || "").trim(),
+      groupId: String(ids.groupId || "").trim(),
+      optionId: String(ids.optionId || "").trim(),
+    };
+    const rowKey = key(normalized);
+    const index = trusted.get(rowKey);
+    if (seen.has(rowKey) && (hasText || (index !== undefined && result.has(index)))) {
+      throw new Error("Invalid duplicate custom text option.");
+    }
+    seen.add(rowKey);
+    if (!hasText) continue;
+    if (Object.values(ids).some(id => typeof id !== "string" || !UUID.test(id)) ||
+        index === undefined || index >= 300 || typeof row.customText !== "string") {
+      throw new Error("Invalid custom text option selection.");
+    }
+    const value = row.customText.trim();
+    if (Array.from(value).length > 1000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
+      throw new Error("Custom text must contain at most 1000 valid characters.");
+    }
+    result.set(index, value);
+  }
+  return result;
+}
