@@ -24,6 +24,7 @@ import { validateBookingItemsAvailability } from "@/features/booking/server/vali
 import { insertBookingIdempotently } from "@/features/booking/server/booking-persistence";
 import { createBookingCompletionSession } from "@/features/booking/server/booking-completion-session";
 import { prepareAdminNewBookingSelection } from "@/lib/booking/admin-new-booking-selection";
+import { validateStaffOptionTexts } from "@/lib/booking/customer-option-text";
 import {
   attachAvailabilityToBookingItems,
   groupModifierSelectionsByProductId,
@@ -2109,10 +2110,12 @@ async function insertBookingModifiers({
   modifiers,
   items,
   insertedBookingItems,
+  customTexts,
 }: {
   bookingId: string;
   modifiers: ResolvedModifierInventorySelection[];
   items: ParsedBookingItem[];
+  customTexts: Map<string, Map<string, string>>;
   insertedBookingItems: Array<{
     id: string;
     product_id: string;
@@ -2465,6 +2468,9 @@ async function insertBookingModifiers({
           item.groupId,
         modifier_group_option_id:
           item.optionId,
+        ...(customTexts.get(item.productId)?.has(item.optionId) ? {
+          custom_text: customTexts.get(item.productId)?.get(item.optionId),
+        } : {}),
         inventory_item_id:
           item.inventoryItemId,
         inventory_quantity:
@@ -3479,6 +3485,11 @@ async function createBookingActionInternal(
       modifiers,
     });
 
+  // Validate against authoritative selected options before customer/booking writes.
+  const customTexts = await validateStaffOptionTexts({
+    supabase, formData, items, modifiers: authoritativeModifiers,
+  });
+
   const locationMarkerColor =
     await resolveLocationMarkerColor({
       supabase,
@@ -4246,6 +4257,7 @@ async function createBookingActionInternal(
     modifiers: authoritativeModifiers,
     items,
     insertedBookingItems,
+    customTexts,
   });
 
   const normalizedItemsWithAvailability =

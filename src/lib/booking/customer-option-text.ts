@@ -4,13 +4,15 @@ type TextMap = Record<string, string>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PREFIX = "modifierCustomText_";
 
-export function parseCustomerOptionTexts(formData: FormData, productIds: string[]): Map<string, TextMap> {
+export function parseCustomerOptionTexts(
+  formData: FormData, productIds: string[], maxItems = 500,
+): Map<string, TextMap> {
   const products = new Set(productIds);
   const result = new Map<string, TextMap>();
   for (const key of new Set(Array.from(formData.keys()))) {
     if (!key.startsWith(PREFIX)) continue;
     const index = key.slice(PREFIX.length);
-    if (!/^(0|[1-9][0-9]{0,2})$/.test(index) || Number(index) >= 500) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(index) || Number(index) >= maxItems) {
       throw new Error("Invalid custom text option index.");
     }
     const values = formData.getAll(key);
@@ -103,4 +105,31 @@ export async function loadAndValidateCustomerOptionTexts(
     throw new Error("Custom text option configuration is unavailable. Please try again.");
   }
   return validateCustomerOptionTexts(selectedIds, (data || []) as Settings[], supplied);
+}
+
+// Staff creation uses a separate persistence path but the same validation rules.
+export async function validateStaffOptionTexts(params: {
+  supabase: SupabaseClient;
+  formData: FormData;
+  items: Array<{ productId: string }>;
+  modifiers: Array<{ productId: string; modifierOptionId: string }>;
+}): Promise<Map<string, Map<string, string>>> {
+  const productIds = params.items.map(item => item.productId);
+  // Match the existing admin modifier parser's 300-row limit.
+  const supplied = parseCustomerOptionTexts(params.formData, productIds, 300);
+  const result = new Map<string, Map<string, string>>();
+  const selected = new Map<string, string[]>();
+  for (const modifier of params.modifiers) {
+    if (!productIds.includes(modifier.productId)) throw new Error("Invalid custom text product selection.");
+    const ids = selected.get(modifier.productId) || [];
+    ids.push(modifier.modifierOptionId);
+    selected.set(modifier.productId, ids);
+  }
+  for (const productId of new Set([...selected.keys(), ...supplied.keys()])) {
+    const values = await loadAndValidateCustomerOptionTexts(
+      params.supabase, selected.get(productId) || [], supplied.get(productId),
+    );
+    if (values.size) result.set(productId, values);
+  }
+  return result;
 }
