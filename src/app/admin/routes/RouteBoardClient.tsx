@@ -37,6 +37,8 @@ import {
   updateRouteStopDriverAction,
 } from "./actions";
 import GoogleAddressInput from "@/components/admin/GoogleAddressInput";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import type { StopOptionDetails, OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
@@ -1398,6 +1400,7 @@ function WindowEditor({
 function SortableStopCard({
   stop,
   markerIcons,
+  optionDetails,
   weatherByStopId,
   sequenceNumber,
   numberTone,
@@ -1417,6 +1420,7 @@ function SortableStopCard({
 }: {
   stop: RouteStop;
   markerIcons?: readonly BookingMarkerIcon[];
+  optionDetails?: readonly OperationalOptionDetail[];
   weatherByStopId: Record<string, RouteWeatherForecast | null>;
   sequenceNumber: number | null;
   numberTone: "delivery" | "pickup" | "other";
@@ -2020,6 +2024,8 @@ const effectiveDeliveryDurationMin =
               <span className="block max-w-full min-w-0 flex-1 truncate text-xs font-medium text-[#7a736c] sm:whitespace-normal sm:text-sm sm:font-normal sm:text-[#8c857d]">{bookingAddress(stop)}</span>
             </div>
           )}
+
+          {!isBreakCard && <BookingOperationalOptionDetails details={optionDetails} />}
 
           <div className="mt-2 grid w-full min-w-0 max-w-full grid-cols-[repeat(3,minmax(0,1fr))] gap-2 overflow-hidden sm:mt-1.5 sm:flex sm:flex-wrap sm:overflow-visible">
             {isBreakCard && (
@@ -2793,6 +2799,7 @@ type LiveDriverLocation = {
 export default function RouteBoardClient({
   stops,
   markerIconsByBookingId = {},
+  optionDetailsByStopId = {},
   weatherByStopId,
   drivers,
   checklistItems,
@@ -2810,6 +2817,7 @@ export default function RouteBoardClient({
 }: {
   stops: RouteStop[];
   markerIconsByBookingId?: Record<string, BookingMarkerIcon[]>;
+  optionDetailsByStopId?: Record<string, StopOptionDetails>;
   weatherByStopId: Record<string, RouteWeatherForecast | null>;
   drivers: Driver[];
   checklistItems: ChecklistItem[];
@@ -4988,6 +4996,8 @@ setRouteSegmentsByChainId({});
                         ? markerIconsByBookingId[stop.booking_id]
                         : undefined
                     }
+                    optionDetails={optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
+                      ? optionDetailsByStopId[stop.id]?.details : undefined}
                     weatherByStopId={weatherByStopId}
                     sequenceNumber={
                       isBreakRouteStop(stop)

@@ -1,3 +1,4 @@
+import { loadVisibleRouteOptionStops, loadOperationalOptionDetails, optionDetailsByStop, type StopOptionDetails } from "@/lib/booking/operational-option-details";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
@@ -1171,6 +1172,22 @@ export default async function AdminRoutesPage({
     Array.from(routeMarkerInputs.values()),
   );
 
+  // This page's legacy route query uses a service client. Re-check the exact displayed stop IDs
+  // with the staff session before reading or serializing custom text.
+  let optionDetailsByStopId: Record<string, StopOptionDetails> = {};
+  try {
+    const eligibleStops = stopsWithCompleteDurations.filter((stop: any) =>
+      !isBreakRouteStop(stop) && ["delivery", "pickup"].includes(String(stop.stop_type || "")) && stop.booking_id,
+    );
+    const bookingIdByVisibleStop = new Map<string, string>(eligibleStops.map((stop: any) => [String(stop.id), String(stop.booking_id)] as [string, string]));
+    const scoped = (await loadVisibleRouteOptionStops(supabase, selectedDate, [...bookingIdByVisibleStop.keys()]))
+      .filter(stop => bookingIdByVisibleStop.get(stop.id) === stop.booking_id);
+    const details = await loadOperationalOptionDetails(privilegedSupabase, scoped.map(stop => stop.booking_id!));
+    optionDetailsByStopId = optionDetailsByStop(scoped, details);
+  } catch {
+    console.warn("[operational-option-details] route board scope unavailable");
+  }
+
   const countableStops = stopsWithCompleteDurations.filter(
     (stop: any) => !isBreakRouteStop(stop),
   );
@@ -1357,7 +1374,8 @@ export default async function AdminRoutesPage({
         weatherByStopId={weatherByStopId}
         drivers={drivers}
         checklistItems={maskedChecklistItems}
-        modifiers={modifiers}
+        modifiers={modifiers.map(({ custom_text, ...modifier }: any) => modifier)}
+        optionDetailsByStopId={optionDetailsByStopId}
         selectedDate={selectedDate}
         selectedType={selectedType}
         selectedStatus={selectedStatus}
