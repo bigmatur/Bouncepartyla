@@ -15,6 +15,7 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import { loadBookingOptionDetails, type BookingOptionDetailResult } from "../../features/bookings/bookingOptionDetails";
 import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 import {
   addBookingPaymentFromMobile,
@@ -724,6 +725,24 @@ function BookingDetailsModal({
   onClose: () => void;
   onBookingChanged: (booking: MobileAdminBooking) => void;
 }) {
+  const [optionDetailsState, setOptionDetailsState] = useState<{
+    bookingId: string;
+    result: BookingOptionDetailResult;
+  } | null>(null);
+  const optionDetailsAllowed = grantedPermissions.includes("bookings.view");
+
+  useEffect(() => {
+    let active = true;
+    const bookingId = booking?.id;
+    setOptionDetailsState(null);
+    if (bookingId && optionDetailsAllowed) {
+      void loadBookingOptionDetails(supabase, bookingId).then(result => {
+        if (active) setOptionDetailsState({ bookingId, result });
+      });
+    }
+    return () => { active = false; };
+  }, [booking?.id, optionDetailsAllowed]);
+
   const [savingArchive, setSavingArchive] = useState(false);
   const [savingCancel, setSavingCancel] = useState(false);
   const [cancellationReason, setCancellationReason] = useState("");
@@ -810,6 +829,11 @@ function BookingDetailsModal({
   }, [booking?.id]);
 
   if (!booking) return null;
+
+  const optionDetails = optionDetailsAllowed && optionDetailsState?.bookingId === booking.id
+    ? optionDetailsState.result : null;
+  const exactItemIds = new Set((booking.booking_items || []).map(item => item.id).filter(Boolean));
+  const unlinkedOptionTexts = (optionDetails?.details || []).filter(row => !exactItemIds.has(row.bookingItemId));
 
   const can = (permission: string) =>
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
@@ -1362,12 +1386,33 @@ function BookingDetailsModal({
                           {money(item.subtotal || item.unit_price || 0)}
                         </Text>
                       </View>
+                      {(optionDetails?.details || []).filter(row => Boolean(item.id) && row.bookingItemId === item.id).map(row => (
+                        <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
+                          <Text style={styles.productDetailName}>{row.label}</Text>
+                          <Text style={styles.notesText} selectable>{row.text}</Text>
+                        </View>
+                      ))}
                     </View>
                   );
                 })
               ) : (
                 <Text style={styles.emptyProducts}>No products recorded.</Text>
               )}
+              {unlinkedOptionTexts.length > 0 ? (
+                <View>
+                  <View style={styles.detailDivider} />
+                  <Text style={styles.productDetailName}>Option details without a linked item</Text>
+                  {unlinkedOptionTexts.map(row => (
+                    <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
+                      <Text style={styles.productDetailMeta}>{row.label}</Text>
+                      <Text style={styles.notesText} selectable>{row.text}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {optionDetails?.unavailable ? (
+                <Text style={styles.notesText}>Some option details are unavailable.</Text>
+              ) : null}
             </View>
 
             {canViewFinancials ? (

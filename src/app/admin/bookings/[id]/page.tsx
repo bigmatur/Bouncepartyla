@@ -501,9 +501,11 @@ export default async function BookingDetailsPage(props: PageProps) {
   const markerLabel = getBookingMarkerLabel(booking, bookingModifiers);
 
   let bookingMarkerIcons: BookingMarkerIcon[] = [];
+  let canViewOptionDetails = false;
 
   try {
     await requireStaffPermission(supabase, "bookings.view");
+    canViewOptionDetails = true;
 
     const { byBookingId } = await loadBookingMarkerIcons(
       createServiceClient(),
@@ -739,7 +741,7 @@ export default async function BookingDetailsPage(props: PageProps) {
   if (modifierOptionIds.length > 0) {
     const modifierOptionsResult = await supabase
       .from("modifier_group_options")
-      .select("id, name")
+      .select("*")
       .in("id", modifierOptionIds);
 
     if (!modifierOptionsResult.error) {
@@ -804,6 +806,13 @@ export default async function BookingDetailsPage(props: PageProps) {
     queue.push(modifier);
     modifiersByBookingItemId.set(bookingItemId, queue);
   }
+
+  // Historic text without an exact item link is shown separately, not guessed.
+  const exactBookingItemIds = new Set(bookingItems.map((item: any) => String(item.id)));
+  const unlinkedOptionTexts = bookingModifiers.filter((row: any) =>
+    canViewOptionDetails && typeof row.custom_text === "string" && row.custom_text.trim() &&
+    !exactBookingItemIds.has(String(row.booking_item_id || "")),
+  );
 
   const primaryPhoto =
     bookingItems
@@ -1281,6 +1290,7 @@ export default async function BookingDetailsPage(props: PageProps) {
 
                       const modifierName =
                         modifierOptionEntity?.name ||
+                        modifierOptionEntity?.option_name ||
                         (modifier as any).label ||
                         modifierEntity?.name ||
                         modifierNameFromNotes ||
@@ -1300,6 +1310,10 @@ export default async function BookingDetailsPage(props: PageProps) {
                         name: modifierName,
                         quantity: modifierQuantity,
                         unitPrice: modifierUnitPrice,
+                        customText: canViewOptionDetails && String(modifier.booking_item_id || "") === String(item.id) &&
+                          typeof modifier.custom_text === "string" && modifier.custom_text.trim()
+                          ? modifier.custom_text : null,
+                        customTextLabel: modifierOptionEntity?.custom_text_label || "Additional details",
                       };
                     });
 
@@ -1368,6 +1382,11 @@ export default async function BookingDetailsPage(props: PageProps) {
                                           {option.unitPrice > 0
                                             ? ` (${formatMoney(option.unitPrice)})`
                                             : ""}
+                                          {option.customText && (
+                                            <div className="mt-1 whitespace-pre-wrap break-words text-[#23313f]">
+                                              <strong>{option.customTextLabel}:</strong> {option.customText}
+                                            </div>
+                                          )}
                                         </div>
                                       ))
                                     ) : (
@@ -1413,6 +1432,16 @@ export default async function BookingDetailsPage(props: PageProps) {
                 </tbody>
               </table>
             </div>
+            {unlinkedOptionTexts.length > 0 && (
+              <div className="border-t border-[#eee5d9] p-4">
+                <h4 className="text-sm font-semibold text-[#23313f]">Option details without a linked item</h4>
+                {unlinkedOptionTexts.map((row: any) => (
+                  <p key={row.id} className="mt-2 whitespace-pre-wrap break-words text-sm text-[#6c6258]">
+                    <strong>{modifierOptionsById.get(String(row.modifier_group_option_id || ""))?.option_name || modifiersById.get(String(row.modifier_id || ""))?.name || "Option"}:</strong> {row.custom_text}
+                  </p>
+                ))}
+              </div>
+            )}
           </section>
         </main>
 
