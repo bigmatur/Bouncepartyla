@@ -550,6 +550,7 @@ export default async function EditBookingItemsPage(props: PageProps) {
           Existing option text cannot be safely matched to an active catalog option.
           Editing is blocked to prevent data loss. Contact an administrator.
           <a className="ml-2 underline" href={`/admin/bookings/${bookingId}`}>Back to booking</a>
+          <a className="ml-2 underline" href={`/admin/bookings/${bookingId}/edit-option-text`}>Edit option text only</a>
         </section>
       );
     }
@@ -559,6 +560,12 @@ export default async function EditBookingItemsPage(props: PageProps) {
 
   return (
     <div className="space-y-6">
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#eee5d9] bg-white p-4">
+        <p className="text-sm text-[#6c6258]">Changing only custom option text? Use the text-only editor to keep existing item and inventory records.</p>
+        <a href={`/admin/bookings/${bookingId}/edit-option-text`} className="rounded-full border border-[#d8cec0] px-4 py-2 text-sm font-semibold text-[#23313f]">
+          Edit option text only
+        </a>
+      </section>
       <BookingItemsEditForm
         bookingId={bookingId}
         bookingLabel={String(booking.booking_number || String(booking.id).slice(0, 8))}
