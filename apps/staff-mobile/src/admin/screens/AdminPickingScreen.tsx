@@ -10,7 +10,8 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
-import { loadAdminPickingMarkerIconsFromMobile } from "../../lib/mobileApi";
+import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../../components/MobileOperationalOptionDetails";
+import { loadAdminPickingMarkerIconsFromMobile, loadAdminPickingOptionDetailsFromMobile } from "../../lib/mobileApi";
 import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 
 type RouteStop = {
@@ -190,6 +191,10 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
   const [orders, setOrders] = useState<PickOrder[]>([]);
   const [markerIconsByBookingId, setMarkerIconsByBookingId] =
     useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const [optionState, setOptionState] = useState<{
+    date: string;
+    byStopId: Map<string, { bookingId: string; details: MobileOperationalOptionDetail[] }>;
+  } | null>(null);
   const markerLoadVersion = useRef(0);
   useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -201,6 +206,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
   const loadOrders = useCallback(async () => {
     setError("");
     const markerVersion = ++markerLoadVersion.current;
+    setOptionState(null);
     const stopsResult = await supabase
       .from("route_stops")
       .select("id, booking_id, stop_date, scheduled_start_time, driver_name, truck_name, sort_order")
@@ -290,6 +296,22 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
         setMarkerIconsByBookingId(icons);
       }).catch(() => {
         // Picking operations remain usable without optional markers.
+      });
+      void loadAdminPickingOptionDetailsFromMobile(date).then(result => {
+        if (markerVersion !== markerLoadVersion.current || !result || result.date !== date) return;
+        const byStopId = new Map<string, { bookingId: string; details: MobileOperationalOptionDetail[] }>();
+        for (const order of nextOrders) {
+          const entry = result.data[order.stop.id];
+          if (order.stop.stop_date === date && order.stop.booking_id === order.booking.id &&
+              entry?.bookingId === order.booking.id) {
+            byStopId.set(order.stop.id, {
+              bookingId: order.booking.id, details: normalizeOperationalOptionDetails(entry.details),
+            });
+          }
+        }
+        setOptionState({ date, byStopId });
+      }).catch(() => {
+        // Option text is read-only and must never block picking.
       });
     }
   }, [date]);
@@ -423,6 +445,9 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
               const orderProgress = progress(order.checklist);
               const itemGroups = checklistGroups(order.booking, order.checklist);
               const isOpen = Boolean(expanded[order.booking.id]);
+              const optionEntry = optionState?.date === date ? optionState.byStopId.get(order.stop.id) : undefined;
+              const optionDetails = optionEntry?.bookingId === order.booking.id &&
+                order.stop.stop_date === date ? optionEntry.details : undefined;
               return (
                 <View key={order.stop.id} style={styles.orderCard}>
                   <Pressable onPress={() => setExpanded((current) => ({ ...current, [order.booking.id]: !current[order.booking.id] }))} style={styles.orderSummary}>
@@ -430,6 +455,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                     <View style={styles.orderCopy}>
                       <Text style={styles.orderTitle} numberOfLines={2}>{customerName(order.booking)} · {bookingLabel(order.booking)}</Text>
                       <MobileBookingMarkerIcons icons={markerIconsByBookingId.get(order.booking.id)} size={20} />
+                      <MobileOperationalOptionDetails details={optionDetails} compact />
                       <Text style={styles.orderMeta}>{formatTime(order.stop.scheduled_start_time)} · {orderProgress.done}/{orderProgress.total} loaded</Text>
                       <Text style={styles.orderAddress} numberOfLines={2}>{address(order.booking) || "No delivery address"}</Text>
                     </View>
@@ -438,6 +464,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
 
                   {isOpen ? (
                     <View style={styles.checklistArea}>
+                      <MobileOperationalOptionDetails details={optionDetails} />
                       {order.checklist.length > 0 ? (
                         <Pressable
                           disabled={pending !== null}

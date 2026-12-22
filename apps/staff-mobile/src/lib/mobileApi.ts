@@ -1005,6 +1005,21 @@ export async function loadAdminPickingMarkerIconsFromMobile(date: string): Promi
   return result.data?.data || {};
 }
 
+export async function loadAdminPickingOptionDetailsFromMobile(date: string): Promise<{
+  date: string;
+  data: Record<string, { bookingId: string; details: unknown }>;
+} | null> {
+  const result = await authenticatedFetch<{
+    success: true;
+    date: string;
+    data: Record<string, { bookingId: string; details: unknown }>;
+  }>(`/api/admin/mobile/inventory/picking/option-details?date=${encodeURIComponent(date)}`, { method: "GET" });
+  if (!result.success || result.data?.success !== true || result.data.date !== date ||
+      !result.data.data || typeof result.data.data !== "object" ||
+      Array.isArray(result.data.data)) return null;
+  return result.data;
+}
+
 export type MobileAdminBookingsListResult = {
   bookings: any[];
   permissions: {

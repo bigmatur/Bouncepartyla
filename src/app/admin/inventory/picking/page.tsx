@@ -3,6 +3,9 @@ import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 import { createServiceClient } from "@/lib/supabase/service";
 import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import { loadPickingOperationalOptionDetails } from "@/lib/booking/picking-operational-option-details";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import { formatTime as formatSystemTime, type TimeFormat } from "@/lib/date-time-format";
 import {
@@ -459,7 +462,7 @@ function Calendar({ bookings, days, selectedIso, view }: { bookings: any[]; days
   );
 }
 
-function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: any; selectedIso: string; timeFormat: TimeFormat; sequence: number }) {
+function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails }: { booking: any; selectedIso: string; timeFormat: TimeFormat; sequence: number; optionDetails?: readonly OperationalOptionDetail[] }) {
   const markerColor = getBookingMarkerColor(booking, booking.booking_modifiers || []);
   const rows = componentRows(booking);
   const itemGroups = componentGroups(booking, rows);
@@ -482,6 +485,11 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: 
             </div>
             <div className="mt-1 text-sm font-semibold text-[#1f1e1b]">{booking.customers?.full_name || "No customer"}</div>
             <BookingMarkerIcons icons={booking.markerIcons} className="mt-1.5" />
+            {Boolean(optionDetails?.length) && (
+              <div className="mt-1 line-clamp-2 break-words text-xs font-semibold text-[#6c6258]">
+                Option details ({optionDetails!.length}) · {optionDetails![0].text}
+              </div>
+            )}
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Delivery {formatDate(deliveryStop?.stop_date)} · {formatTime(deliveryStop?.scheduled_start_time, timeFormat)}{deliveryStop?.scheduled_end_time ? ` - ${formatTime(deliveryStop.scheduled_end_time, timeFormat)}` : ""}</div>
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Event {formatDate(booking.event_date)} · {formatTime(booking.event_start_time, timeFormat)} - {formatTime(booking.event_end_time, timeFormat)} · Driver {driverForBooking(booking)}</div>
             <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#8b8177]">{address(booking) || "No address"}</div>
@@ -494,6 +502,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: 
       </summary>
 
       <div className="border-t border-[#eee5d9] bg-[#fcfaf7] p-4 sm:p-5">
+        <BookingOperationalOptionDetails details={optionDetails} />
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <form action={rows[0]?.kind === "checklist" ? setAllWarehouseChecklistItemsAction : setAllWarehousePickingItemsAction}>
             <input type="hidden" name="bookingId" value={booking.id} />
@@ -587,7 +596,7 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
   const rangeFrom = toIsoDate(range.start);
   const rangeTo = toIsoDate(range.end);
   const days = calendarDays(selectedDate, view);
-  const { supabase } = await requireAdminDataPermission("inventory.view");
+  const { supabase, sessionSupabase } = await requireAdminDataPermission("inventory.view");
 
   const [routeStopsResult, settingsResult] = await Promise.all([
     supabase
@@ -718,6 +727,15 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
       if (orderDifference !== 0) return orderDifference;
       return String(leftStop?.scheduled_start_time || "").localeCompare(String(rightStop?.scheduled_start_time || ""));
     });
+  // Read text only for the selected day's rendered cards, never the whole calendar.
+  const optionDetailsByStopId = await loadPickingOperationalOptionDetails(
+    sessionSupabase, createServiceClient, selectedIso,
+    selectedBookings.flatMap((booking: any) => {
+      const stop = deliveryStopForBooking(booking);
+      return stop?.id && stop.booking_id === booking.id
+        ? [{ id: stop.id, booking_id: booking.id }] : [];
+    }),
+  );
   const grouped = new Map<string, any[]>();
 
   for (const booking of selectedBookings) {
@@ -778,9 +796,13 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
                   </div>
                 </div>
               </div>
-              {vehicleBookings.map((booking, index) => (
-                <BookingCard key={booking.id} booking={booking} selectedIso={selectedIso} timeFormat={timeFormat} sequence={index + 1} />
-              ))}
+              {vehicleBookings.map((booking, index) => {
+                const stop = deliveryStopForBooking(booking);
+                const entry = stop?.id ? optionDetailsByStopId[stop.id] : undefined;
+                return <BookingCard key={booking.id} booking={booking} selectedIso={selectedIso}
+                  timeFormat={timeFormat} sequence={index + 1}
+                  optionDetails={entry?.bookingId === booking.id ? entry?.details : undefined} />;
+              })}
             </section>
           );
         })}

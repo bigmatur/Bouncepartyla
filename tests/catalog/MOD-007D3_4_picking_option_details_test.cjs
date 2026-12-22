@@ -1,0 +1,127 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { resolve } = require("node:path");
+const root = resolve(__dirname, "../..");
+let ts;
+try { ts = require("typescript"); } catch (e) { if (e.code !== "MODULE_NOT_FOUND") throw e; }
+function compile(source, deps = {}, names = []) {
+  let output;
+  if (ts) {
+    const result = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+      reportDiagnostics: true,
+    });
+    assert.equal((result.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error).length, 0);
+    output = result.outputText;
+  } else {
+    // The disposable workspace uses Node 24, whereas the app has TypeScript.
+    const { stripTypeScriptTypes } = require("node:module");
+    output = stripTypeScriptTypes(source)
+      .replace(/^import\s+\{([^}]+)\}\s+from\s+"([^"]+)";/gm, (_, bindings, path) =>
+        "const {" + bindings.replace(/\btype\s+\w+\s*,?/g, "") + "} = require(" + JSON.stringify(path) + ");")
+      .replace(/^export\s+/gm, "");
+    output += "\nObject.assign(module.exports, {" + names.join(", ") + "});";
+  }
+  const m = { exports: {} };
+  new Function("require", "module", "exports", output)(name => {
+    assert.ok(name in deps, name);
+    return deps[name];
+  }, m, m.exports);
+  return m.exports;
+}
+const read = p => fs.readFileSync(resolve(root,p),"utf8");
+const shared = compile(read("src/lib/booking/operational-option-details.ts"), {},
+  ["isOptionDetailsDate","loadOperationalOptionDetails","optionDetailsByStop"]);
+const picking = compile(read("src/lib/booking/picking-operational-option-details.ts"),
+  {"./operational-option-details":shared}, ["loadPickingOperationalOptionDetails"]);
+const DATE="2026-12-22";
+const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+const uid=id(1), mine=id(2), other=id(3), hidden=id(4), canceled=id(5), refunded=id(6), noBooking=id(7);
+const stop=(n,booking=mine,extra={})=>({id:id(n),booking_id:booking,stop_date:DATE,stop_type:"delivery",status:"scheduled",...extra});
+const stops=[stop(10),stop(11),stop(12,other,{stop_type:"pickup"}),stop(13,other,{status:"cancelled"}),stop(14,other,{status:"canceled"}),stop(15,other,{stop_date:"2026-12-23"}),stop(16,hidden,{rlsHidden:true}),stop(17,canceled),stop(18,refunded),stop(19,noBooking),stop(20,null),stop(21,"bad")];
+const bookings=[{id:mine,status:"booked"},{id:other,status:"booked"},{id:hidden,status:"booked"},{id:canceled,status:"canceled"},{id:refunded,status:"refunded"}];
+const serviceTables={booking_modifiers:[
+ {id:id(101),booking_id:mine,booking_item_id:id(201),modifier_group_option_id:id(301),custom_text:"Pink / Alice",notes:"private"},
+ {id:id(102),booking_id:other,booking_item_id:null,modifier_group_option_id:null,custom_text:"Unrelated"},
+ {id:id(103),booking_id:hidden,booking_item_id:null,modifier_group_option_id:null,custom_text:"Hidden"},
+ {id:id(104),booking_id:canceled,booking_item_id:null,modifier_group_option_id:null,custom_text:"Canceled"},
+ {id:id(105),booking_id:refunded,booking_item_id:null,modifier_group_option_id:null,custom_text:"Refunded"},
+ {id:id(106),booking_id:noBooking,booking_item_id:null,modifier_group_option_id:null,custom_text:"No booking"},
+ ],modifier_group_options:[{id:id(301),option_name:"Color",custom_text_label:"Name"}],
+ booking_items:[{id:id(201),booking_id:mine,products:{name:"Castle"}}]};
+let flags,calls,serviceCalls,serviceReads,routeRows,bookingRows;
+function reset(){flags={token:true,active:true,staff:true,permission:true,userId:uid,ignore:false,stopError:false,bookingError:false,lookupError:false,failService:false,failAuth:false};calls=[];serviceCalls=0;serviceReads=[];routeRows=stops;bookingRows=bookings;}
+function query(table,initial,ignore,error,log){
+ let rows=initial;const call={table,fields:"",filters:[],ranges:[]};log.push(call);
+ const filter=(k,v,fn)=>{call.filters.push([k,v]);if(!ignore)rows=rows.filter(fn);return q};
+ const q={select(fields){call.fields=fields;return q},eq(k,v){return filter(k,v,r=>r[k]===v)},in(k,v){return filter(k,v,r=>v.includes(r[k]))},
+  not(k,op,v){if(k==="status")return filter(k,v,r=>!["cancelled","refunded"].includes(r.status));return q},
+  order(){return q},range(a,b){call.ranges.push([a,b]);return Promise.resolve({data:rows.slice(a,b+1),error:error?{code:"42501"}:null})},
+  then(ok,bad){return Promise.resolve({data:rows,error:error?{code:"42501"}:null}).then(ok,bad)}
+ };return q;
+}
+const caller={auth:{getUser:async()=>flags.token?{data:{user:{id:uid}}}:{error:new Error("invalid"),data:{user:null}}},
+ from(table){
+  if(table==="route_stops")return query(table,routeRows.filter(r=>!r.rlsHidden),flags.ignore,flags.stopError,calls);
+  assert.equal(table,"bookings");return query(table,bookingRows,flags.ignore,flags.bookingError,calls);
+ }};
+const service={from(table){assert.ok(table in serviceTables,table);return query(table,serviceTables[table],true,flags.lookupError&&table==="booking_modifiers",serviceReads)}};
+function factory(){serviceCalls++;if(flags.failService)throw Error("unavailable");return service}
+const api=compile(read("src/app/api/admin/mobile/inventory/picking/option-details/route.ts"),{
+ "next/server":{NextResponse:{json:(body,init)=>new Response(JSON.stringify(body),init)}},
+ "@supabase/supabase-js":{createClient:(url,key,opts)=>{assert.equal(opts.global.headers.Authorization,"Bearer valid");return caller}},
+ "@/lib/auth/access":{isStaffRole:role=>role==="warehouse",getUnifiedAccess:async()=>{
+   if(flags.failAuth)throw Error("unavailable");
+   return {user:{id:flags.userId},role:flags.staff?"warehouse":"customer",isActive:flags.active,can:p=>flags.permission&&p==="inventory.view"};
+ }},
+ "@/lib/supabase/service":{createServiceClient:factory},
+ "@/lib/booking/operational-option-details":shared,
+ "@/lib/booking/picking-operational-option-details":picking,
+},["GET"]);
+const req=(date=DATE,token="valid")=>new Request("https://test.invalid/?date="+date+"&bookingId="+other+"&stopId="+id(12),{headers:token?{Authorization:"Bearer "+token}:{}});
+async function status(code,request=req()) {const res=await api.GET(request);assert.equal(res.status,code);assert.equal(res.headers.get("cache-control"),"private, no-store");assert.equal(serviceCalls,0)}
+const empty=date=>({success:true,date,data:{}});
+async function main(){
+ process.env.NEXT_PUBLIC_SUPABASE_URL="https://test.invalid";process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY="test";
+ reset();await status(401,req(DATE,""));
+ reset();flags.token=false;await status(401);
+ for(const change of [{active:false},{staff:false},{permission:false},{userId:other}]){
+  reset();Object.assign(flags,change);await status(403);
+ }
+ reset();flags.failAuth=true;await status(503);
+ reset();await status(400,req("2026-02-30"));
+ reset();flags.ignore=true;
+ const response=await api.GET(req());assert.equal(response.status,200);
+ assert.equal(response.headers.get("cache-control"),"private, no-store");
+ const entry={bookingId:mine,details:[{id:id(101),bookingItemId:id(201),productName:"Castle",label:"Color · Name",text:"Pink / Alice"}]};
+ assert.deepEqual(await response.json(),{success:true,date:DATE,data:{[id(10)]:entry,[id(11)]:entry}});
+ assert.deepEqual(calls[0].filters,[["stop_date",DATE],["stop_type","delivery"]]);
+ assert.deepEqual(serviceReads.find(c=>c.table==="booking_modifiers").filters,[["booking_id",[mine]]]);
+ assert.equal(serviceCalls,1);
+ reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[{id:id(10),booking_id:mine},{id:id(11),booking_id:other}]),{[id(10)]:entry});
+ reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[]),{});assert.equal(serviceCalls,0);
+ reset();bookingRows=[];assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));assert.equal(serviceCalls,0);
+ for(const change of [{stopError:true},{bookingError:true}]){
+  reset();Object.assign(flags,change);assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));assert.equal(serviceCalls,0);
+ }
+ reset();flags.failService=true;assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));
+ reset();flags.lookupError=true;assert.deepEqual((await (await api.GET(req())).json()).data[id(10)],{bookingId:mine,details:[]});
+ reset();routeRows=Array.from({length:501},(_,i)=>stop(1000+i));assert.equal(Object.keys((await (await api.GET(req())).json()).data).length,501);
+ assert.deepEqual(calls.filter(c=>c.table==="route_stops").flatMap(c=>c.ranges),[[0,499],[500,999]]);
+ reset();routeRows=[stop(10),stop(10,other)];assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));assert.equal(serviceCalls,0);
+ const web=read("src/app/admin/inventory/picking/page.tsx");
+ assert.match(web,/requireAdminDataPermission\("inventory.view"\)/);
+ assert.match(web,/sessionSupabase, createServiceClient, selectedIso/);
+ assert.match(web,/selectedBookings.flatMap/);
+ assert.match(web,/entry\?\.bookingId === booking.id/);
+ assert.match(web,/<BookingOperationalOptionDetails details=\{optionDetails\}/);
+ const mobile=read("apps/staff-mobile/src/admin/screens/AdminPickingScreen.tsx");
+ assert.match(mobile,/markerVersion !== markerLoadVersion.current \|\| !result/);
+ assert.match(mobile,/optionState\?\.date === date/);
+ assert.match(mobile,/entry\?\.bookingId === order.booking.id/);
+ assert.equal((mobile.match(/<MobileOperationalOptionDetails details=/g)||[]).length,2);
+ console.log("PASS: inventory.view only, verified JWT, session/RLS delivery and booking scope, cancellation/refund exclusion, exact selected stop, pagination, no early service reads, private cache policy and web/mobile UI wiring");
+ console.log("NOTE: live RLS and warehouse picking regressions require staging/browser/device tests.");
+}
+reset();main().catch(e=>{console.error(e);process.exitCode=1});
