@@ -956,6 +956,24 @@ export async function loadDriverRouteMarkerIconsFromMobile(date: string): Promis
   return result.data?.data || {};
 }
 
+export async function loadDriverRouteOptionDetailsFromMobile(date: string): Promise<{
+  driverId: string;
+  date: string;
+  data: Record<string, { bookingId: string; details: unknown }>;
+} | null> {
+  const result = await authenticatedFetch<{
+    success: true;
+    driverId: string;
+    date: string;
+    data: Record<string, { bookingId: string; details: unknown }>;
+  }>(`/api/mobile/driver/option-details?date=${encodeURIComponent(date)}`, { method: "GET" });
+  if (!result.success || result.data?.success !== true ||
+      result.data.date !== date || typeof result.data.driverId !== "string" ||
+      !result.data.data || typeof result.data.data !== "object" ||
+      Array.isArray(result.data.data)) return null;
+  return result.data;
+}
+
 export async function loadAdminRouteMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
   const result = await authenticatedFetch<{
     success: true;
