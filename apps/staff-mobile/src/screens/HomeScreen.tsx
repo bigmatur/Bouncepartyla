@@ -405,7 +405,7 @@ const [
     useState<MobileRouteStop | null>(null);
 
   const [carModeEnabled, setCarModeEnabled] =
-    useState(false);
+    useState(true);
 
   const [navigationMuted, setNavigationMuted] =
     useState(false);

@@ -1,4 +1,6 @@
 import { supabase } from "./supabase";
+import { freshMobileAdminGet } from "./mobileAdminFreshReads";
+import { mobilePaymentActorMatches, parseFinancialSnapshot, parseMobileAtomicEnvelope, type MobileAtomicOutcome, type MobilePendingAdminPayment } from "./mobileAdminPosContract";
 
 const DEFAULT_APP_URL = "https://bouncepartybooking.netlify.app";
 
@@ -19,9 +21,11 @@ type MobileApiResult<T> = {
 async function authenticatedFetch<T>(
   path: string,
   init: RequestInit,
+  expectedActorId?: string,
 ): Promise<MobileApiResult<T>> {
   const sessionResult = await supabase.auth.getSession();
-  const token = sessionResult.data.session?.access_token;
+  const session = sessionResult.data.session;
+  const token = session?.access_token;
 
   if (!token) {
     return {
@@ -29,12 +33,16 @@ async function authenticatedFetch<T>(
       error: "Your session expired. Please sign in again.",
     };
   }
+  if (expectedActorId && !mobilePaymentActorMatches(expectedActorId, session?.user?.id)) {
+    return { success: false, error: "The signed-in account does not match the pending payment request." };
+  }
 
   try {
     const requestUrl = `${appUrl()}${path}`;
 
     const response = await fetch(requestUrl, {
       ...init,
+      ...(expectedActorId ? { redirect: "error" as const } : {}),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -108,6 +116,17 @@ async function authenticatedFetch<T>(
           : "Could not reach the Admin API.",
     };
   }
+}
+
+export async function getMobileAdminPosActorId(): Promise<string> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.user.id) throw new Error("Sign in again before using Admin POS.");
+  return data.session.user.id;
+}
+export function getMobileAdminPosEnvironmentKey(): string {
+  const supabaseUrl = String(process.env.EXPO_PUBLIC_SUPABASE_URL || "").trim();
+  if (!supabaseUrl) throw new Error("Mobile payment environment is unavailable.");
+  return `${new URL(appUrl()).origin}|${new URL(supabaseUrl).origin}`;
 }
 
 export type MobileStaffAccessContext = {
@@ -702,11 +721,11 @@ export type MobileAddBookingPaymentResult = {
   stripeCheckoutUrl: string | null;
 };
 
-export async function loadBookingPaymentSettingsFromMobile() {
+export async function loadBookingPaymentSettingsFromMobile(expectedActorId?: string) {
   const result = await authenticatedFetch<{
     success: true;
     data: MobileBookingPaymentSettings;
-  }>("/api/admin/mobile/bookings/payment", { method: "GET" });
+  }>("/api/admin/mobile/bookings/payment", { method: "GET" }, expectedActorId);
 
   if (!result.success) {
     return {
@@ -734,14 +753,16 @@ export async function addBookingPaymentFromMobile(params: {
   note?: string;
   discountAmount?: number;
   discountPassword?: string;
+  expectedActorId?: string;
 }) {
+  const { expectedActorId, ...body } = params;
   const result = await authenticatedFetch<{
     success: true;
     data: MobileAddBookingPaymentResult;
   }>("/api/admin/mobile/bookings/payment", {
     method: "POST",
-    body: JSON.stringify(params),
-  });
+    body: JSON.stringify(body),
+  }, expectedActorId);
 
   if (!result.success) {
     return {
@@ -759,6 +780,18 @@ export async function addBookingPaymentFromMobile(params: {
 
   return { success: true as const, data: result.data.data };
 }
+
+async function callAtomicMobileAdminPos(pending: MobilePendingAdminPayment, actorId: string, operation?: "status" | "cancel", reason?: string): Promise<{ success: true; data: MobileAtomicOutcome } | { success: false; error: string }> {
+  if (pending.actorId !== actorId) return { success: false, error: "The signed-in account does not own this payment request." };
+  const body = operation ? { ...pending.payload, operation, ...(operation === "cancel" ? { reason } : {}) } : pending.payload;
+  const result = await authenticatedFetch<unknown>("/api/admin/mobile/bookings/payment/atomic", { method: "POST", body: JSON.stringify(body) }, actorId);
+  if (!result.success) return { success: false, error: result.error || "Atomic payment request failed." };
+  try { return { success: true, data: parseMobileAtomicEnvelope(result.data, pending.payload.requestId, pending.bookingId) }; }
+  catch (error) { return { success: false, error: error instanceof Error ? error.message : "Atomic payment response was invalid." }; }
+}
+export const executeAtomicMobileAdminPosPayment = (p: MobilePendingAdminPayment, actor: string) => callAtomicMobileAdminPos(p, actor);
+export const checkAtomicMobileAdminPosPayment = (p: MobilePendingAdminPayment, actor: string) => callAtomicMobileAdminPos(p, actor, "status");
+export const cancelAtomicMobileAdminPosPayment = (p: MobilePendingAdminPayment, actor: string, reason: string) => callAtomicMobileAdminPos(p, actor, "cancel", reason);
 
 export type MobileUpdateBookingDiscountResult = {
   bookingId: string;
@@ -948,17 +981,16 @@ export type MobileAdminBookingsListResult = {
   };
 };
 
-export async function loadAdminBookingsFromMobile(params?: { eventDate?: string }) {
-  const query = params?.eventDate
-    ? `?eventDate=${encodeURIComponent(params.eventDate)}`
-    : "";
+export async function loadAdminBookingsFromMobile(params?: { eventDate?: string; bookingId?: string }, expectedActorId?: string) {
+  const query = params?.bookingId
+    ? `?bookingId=${encodeURIComponent(params.bookingId)}`
+    : params?.eventDate ? `?eventDate=${encodeURIComponent(params.eventDate)}` : "";
+  const freshRequest = freshMobileAdminGet(`/api/admin/mobile/bookings/list${query}`);
 
   const result = await authenticatedFetch<{
     success: true;
     data: MobileAdminBookingsListResult;
-  }>(`/api/admin/mobile/bookings/list${query}`, {
-    method: "GET",
-  });
+  }>(freshRequest.path, freshRequest.init, expectedActorId);
 
   if (!result.success) {
     return {
@@ -1002,7 +1034,7 @@ export type MobileAdminBookingPaymentsResult = {
   }>;
 };
 
-export async function loadAdminBookingPaymentsFromMobile(bookingId: string) {
+export async function loadAdminBookingPaymentsFromMobile(bookingId: string, expectedActorId?: string) {
   const safeBookingId = String(bookingId || "").trim();
 
   if (!safeBookingId) {
@@ -1012,12 +1044,11 @@ export async function loadAdminBookingPaymentsFromMobile(bookingId: string) {
     };
   }
 
+  const freshRequest = freshMobileAdminGet(`/api/admin/mobile/bookings/${encodeURIComponent(safeBookingId)}/payments`);
   const result = await authenticatedFetch<{
     success: true;
     data: MobileAdminBookingPaymentsResult;
-  }>(`/api/admin/mobile/bookings/${encodeURIComponent(safeBookingId)}/payments`, {
-    method: "GET",
-  });
+  }>(freshRequest.path, freshRequest.init, expectedActorId);
 
   if (!result.success) {
     return {
@@ -1037,6 +1068,16 @@ export async function loadAdminBookingPaymentsFromMobile(bookingId: string) {
     success: true as const,
     data: result.data.data,
   };
+}
+
+export async function loadFreshAdminBookingFinancialSnapshotFromMobile(bookingId: string, actorId: string) {
+  const result = await loadAdminBookingsFromMobile({ bookingId }, actorId);
+  if (!result.success || !result.data) return { success: false as const, error: result.error || "Could not load booking financial state." };
+  if (result.data.permissions?.canViewFinancials !== true) return { success: false as const, error: "Financial visibility permission is required for POS." };
+  const booking = result.data.bookings.find((row: { id?: string }) => row.id === bookingId);
+  if (!booking) return { success: false as const, error: "Financial snapshot booking identity mismatch." };
+  try { return { success: true as const, data: parseFinancialSnapshot({ totalAmount: booking.total_amount, amountPaid: booking.amount_paid, balanceDue: booking.balance_due }) }; }
+  catch (error) { return { success: false as const, error: error instanceof Error ? error.message : "Booking financial state is invalid." }; }
 }
 
 export type MobileAdminCustomersListResult = {
