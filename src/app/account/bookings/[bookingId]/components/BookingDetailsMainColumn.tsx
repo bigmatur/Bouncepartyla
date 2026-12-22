@@ -2,6 +2,7 @@ import type { BookingDetails } from "../booking-types";
 import type { BookingPageModel } from "../booking-view-model";
 
 import BookingAddOns from "./BookingAddOns";
+import BookingCustomOptionDetails from "./BookingCustomOptionDetails";
 import BookingDeliveryTracking from "./BookingDeliveryTracking";
 import BookingEquipment from "./BookingEquipment";
 import BookingNotes from "./BookingNotes";
@@ -37,6 +38,11 @@ export default function BookingDetailsMainColumn({
           modifiers={bookingLevelModifiers}
         />
       ) : null}
+
+      <BookingCustomOptionDetails
+        details={details.custom_option_details}
+        items={details.items}
+      />
 
       <BookingDeliveryTracking
         eventDate={booking.event_date}

@@ -9,6 +9,8 @@ import {
 
 import { resolveCustomerIdentityContext } from "@/lib/auth/customer-identity";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { loadCustomerBookingOptionDetails } from "@/lib/booking/customer-booking-option-details";
 
 import type {
   BookingCancellationRequest,
@@ -1174,6 +1176,13 @@ export const getCustomerBookingDetails =
         );
       }
 
+      const withCustomOptionDetails = async (details: BookingDetails): Promise<BookingDetails> => ({
+        ...details,
+        custom_option_details: await loadCustomerBookingOptionDetails(
+          createServiceClient, identity, bookingId, details.booking,
+        ),
+      });
+
       if (identity.state === "customer_only") {
         const fallback =
           await getCustomerBookingDetailsFromTables(
@@ -1187,7 +1196,7 @@ export const getCustomerBookingDetails =
           notFound();
         }
 
-        return fallback;
+        return withCustomOptionDetails(fallback);
       }
 
       const {
@@ -1228,7 +1237,7 @@ export const getCustomerBookingDetails =
           notFound();
         }
 
-        return fallback;
+        return withCustomOptionDetails(fallback);
       }
 
       if (
@@ -1249,7 +1258,7 @@ export const getCustomerBookingDetails =
           notFound();
         }
 
-        return fallback;
+        return withCustomOptionDetails(fallback);
       }
 
       const routeStops =
@@ -1288,11 +1297,12 @@ export const getCustomerBookingDetails =
        * The authoritative financial/payment/contract state is overlaid
        * through a SECURITY DEFINER RPC instead of service-role table reads.
        */
-      return overlayAuthoritativeCustomerState(
+      const authoritativeDetails = await overlayAuthoritativeCustomerState(
         {
           bookingId,
           details,
         },
       );
+      return withCustomOptionDetails(authoritativeDetails);
     },
   );
