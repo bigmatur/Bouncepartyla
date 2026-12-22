@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import SystemMarkerRules from "./SystemMarkerRules";
 
 type Icon = {
   id: string;
@@ -228,6 +229,13 @@ export default function IconLibraryClient({ canCreate, canEdit, canDelete }: Per
 
   return (
     <div className="space-y-5">
+      <SystemMarkerRules
+        icons={icons}
+        libraryBusy={busy || loading || Boolean(loadError)}
+        canCreate={canCreate}
+        canEdit={canEdit}
+        canDelete={canDelete}
+      />
       {canCreate && (
         <section className="rounded-[26px] border border-[#eee5d9] bg-white p-5 shadow-[0_8px_24px_rgba(0,0,0,0.03)]">
           <h3 className="text-lg font-semibold text-[#1f1e1b]">Upload icon</h3>
