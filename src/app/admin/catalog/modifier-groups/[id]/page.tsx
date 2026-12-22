@@ -1,3 +1,5 @@
+import { SYSTEM_MARKER_SOURCES } from "@/lib/catalog/system-marker-source";
+import { systemMarkerSourceAvailable } from "@/lib/catalog/modifier-system-marker";
 import { createClient } from "@/lib/supabase/server";
 import ModifierGroupSelectionFields from "./ModifierGroupSelectionFields";
 import SafePhotoUploadForm from "@/components/admin/SafePhotoUploadForm";
@@ -183,6 +185,7 @@ export default async function ModifierGroupDetailPage({
   const group = groupResult.data;
   const options = optionsResult.data || [];
   const markerIcons = await loadMarkerIconChoices(supabase);
+  const systemMarkerAvailable = await systemMarkerSourceAvailable(supabase, id);
   const customTextAvailable = await customTextSettingsAvailable(supabase, id);
   const inventoryItems = (inventoryItemsResult.data || []).filter(
     (item: any) => item.active !== false
@@ -521,6 +524,15 @@ export default async function ModifierGroupDetailPage({
 
               {customTextAvailable && <CustomTextSettingsField />}
 
+              {systemMarkerAvailable && (
+                <Field label="System marker source (optional)">
+                  <Select name="systemMarkerSource" defaultValue="">
+                    <option value="">None</option>
+                    {SYSTEM_MARKER_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>
+                </Field>
+              )}
+
               {markerIcons.available && (
                 <MarkerIconField
                   choices={markerIcons.choices}
@@ -737,6 +749,15 @@ export default async function ModifierGroupDetailPage({
                               custom_text_max_length: option.custom_text_max_length ?? 250,
                             }}
                           />
+                        )}
+
+                        {systemMarkerAvailable && (
+                          <Field label="System marker source (optional)">
+                            <Select name="systemMarkerSource" key={String(option.id) + ":" + String(option.system_marker_source || "")} defaultValue={option.system_marker_source || ""}>
+                              <option value="">None</option>
+                              {SYSTEM_MARKER_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </Select>
+                          </Field>
                         )}
 
                         {markerIcons.available && (

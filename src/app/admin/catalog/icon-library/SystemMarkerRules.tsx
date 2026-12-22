@@ -11,15 +11,7 @@ type Rule = {
   active: boolean;
   updated_at: string;
 };
-const SOURCES = [
-  ["backyard", "House / Backyard"],
-  ["park", "Park"],
-  ["indoor_venue", "Indoor venue"],
-  ["school", "School"],
-  ["church", "Church"],
-  ["other", "Other venue"],
-  ["generator", "Generator required"],
-] as const;
+import { SYSTEM_MARKER_SOURCES as SOURCES } from "@/lib/catalog/system-marker-source";
 const API = "/api/admin/catalog/system-markers";
 const button = "rounded-full border border-[#d8cec0] px-4 py-2 text-xs font-semibold text-[#23313f] disabled:opacity-40";
 const primary = "rounded-full bg-[#23313f] px-4 py-2 text-xs font-semibold text-white disabled:opacity-40";
@@ -126,7 +118,7 @@ export default function SystemMarkerRules({ icons, libraryBusy, canCreate, canEd
         <h3 className="text-lg font-semibold text-[#1f1e1b]">System markers</h3>
         <button type="button" className={button} disabled={busy} onClick={() => void load()}>Refresh</button>
       </div>
-      <p className="mt-1 text-sm text-[#6c6258]">Assign optional markers for venue type and generator requirements.</p>
+      <p className="mt-1 text-sm text-[#6c6258]">Assign shared icons to system marker sources. Choose the matching source on each modifier option in Modifier Groups. Only selected options display these icons; this does not change booking requirements.</p>
       {error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
       {notice ? <p role="status" className="mt-3 text-sm text-emerald-700">{notice}</p> : null}
       {loading ? <p className="mt-3 text-sm text-[#6c6258]">Loading markers…</p> : null}

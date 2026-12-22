@@ -3,6 +3,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ICON_BUCKET, ICON_PATH_PATTERN } from "@/lib/catalog/icon-image";
 
+import { SYSTEM_MARKER_SOURCES, isSystemMarkerSource } from "@/lib/catalog/system-marker-source";
+
 export type BookingMarkerIcon = {
   id: string;
   publicUrl: string;
@@ -23,6 +25,7 @@ type OptionRow = {
   option_name?: string | null;
   label_override?: string | null;
   marker_icon_id?: string | null;
+  system_marker_source?: string | null;
 };
 type RuleRow = {
   venue_type: string | null;
@@ -56,10 +59,6 @@ function chunks<T>(items: T[]): T[][] {
   return result;
 }
 
-function venueLabel(value: string) {
-  return value.replace(/_/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
-}
-
 /**
  * Server-only. Pass booking rows already authorized by the calling view/API.
  * This does not grant booking access or accept arbitrary booking IDs from clients.
@@ -77,41 +76,50 @@ export async function loadBookingMarkerIcons(
   try {
     const optionIds = uniqueIds(bookings.flatMap(booking =>
       (booking.booking_modifiers || []).map(modifier => modifier.modifier_group_option_id)));
-    const hasSystemSource = bookings.some(booking =>
-      Boolean(booking.venue_type) || booking.generator_required === true);
-
-    const [optionResults, ruleResult] = await Promise.all([
-      Promise.all(chunks(optionIds).map(ids =>
-        supabase.from("modifier_group_options")
-          .select("id,option_name,label_override,marker_icon_id")
-          .in("id", ids))),
-      hasSystemSource
-        ? supabase.from("booking_icon_rules")
-          .select("venue_type,generator_required,icon_id")
-          .eq("active", true)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-
-    if (ruleResult.error || optionResults.some(result => result.error)) {
-      console.warn("[booking-marker-icons] catalog/rule lookup unavailable");
-      return { available: false, byBookingId: empty };
+    // The booking flags are legacy/default values in current writers. Only
+    // selected, explicitly classified catalog options can produce system icons.
+    const optionBatches = chunks(optionIds);
+    let optionResults: Array<{ data: unknown; error: { code?: string; message?: string } | null }> = await Promise.all(optionBatches.map(ids =>
+      supabase.from("modifier_group_options")
+        .select("id,option_name,label_override,marker_icon_id,system_marker_source")
+        .in("id", ids)));
+    if (optionResults.some(result => result.error)) {
+      const errors = optionResults.filter(result => result.error).map(result => result.error!);
+      if (errors.every(error => ["42703", "PGRST204"].includes(String(error.code)) &&
+          /system_marker_source/i.test(error.message || ""))) {
+        // Before migration 202, preserve existing direct option icons only.
+        optionResults = await Promise.all(optionBatches.map(ids =>
+          supabase.from("modifier_group_options")
+            .select("id,option_name,label_override,marker_icon_id")
+            .in("id", ids)));
+      }
+      if (optionResults.some(result => result.error)) {
+        console.warn("[booking-marker-icons] catalog lookup unavailable");
+        return { available: false, byBookingId: empty };
+      }
     }
 
     const options = new Map<string, OptionRow>();
     for (const result of optionResults) {
-      for (const option of (result.data || []) as OptionRow[]) options.set(option.id, option);
+      for (const option of (result.data || []) as unknown as OptionRow[]) options.set(option.id, option);
     }
-    const rules = (ruleResult.data || []) as RuleRow[];
-
-    // Avoid loading unrelated rule icons if no displayed booking matches.
-    const neededVenueTypes = new Set(bookings.map(b => b.venue_type).filter(Boolean));
-    const needsGenerator = bookings.some(b => b.generator_required === true);
-    const relevantRules = rules.filter(rule =>
-      (rule.venue_type && neededVenueTypes.has(rule.venue_type)) ||
-      (rule.generator_required && needsGenerator));
+    const neededSources = new Set([...options.values()].map(option => option.system_marker_source)
+      .filter(isSystemMarkerSource));
+    const ruleResult = neededSources.size
+      ? await supabase.from("booking_icon_rules")
+          .select("venue_type,generator_required,icon_id").eq("active", true)
+      : { data: [], error: null };
+    // A rule outage must not hide otherwise valid direct option icons.
+    if (ruleResult.error) console.warn("[booking-marker-icons] rule lookup unavailable");
+    const rules = (ruleResult.error ? [] : ruleResult.data || []) as RuleRow[];
+    const ruleIcons = new Map<string, string>();
+    for (const rule of rules) {
+      const source = rule.generator_required ? "generator" : rule.venue_type;
+      if (isSystemMarkerSource(source) && neededSources.has(source)) ruleIcons.set(source, rule.icon_id);
+    }
     const iconIds = uniqueIds([
       ...Array.from(options.values(), option => option.marker_icon_id),
-      ...relevantRules.map(rule => rule.icon_id),
+      ...ruleIcons.values(),
     ]);
 
     const iconResults = await Promise.all(chunks(iconIds).map(ids =>
@@ -132,13 +140,6 @@ export async function loadBookingMarkerIcons(
       }
     }
 
-    const venueIcons = new Map<string, string>();
-    let generatorIcon: string | null = null;
-    for (const rule of relevantRules) {
-      if (rule.venue_type) venueIcons.set(rule.venue_type, rule.icon_id);
-      else if (rule.generator_required) generatorIcon = rule.icon_id;
-    }
-
     const byBookingId = new Map<string, BookingMarkerIcon[]>();
     for (const booking of bookings) {
       // Insertion order: location, generator, selected options.
@@ -153,11 +154,6 @@ export async function loadBookingMarkerIcons(
         resolved.set(iconId, entry);
       }
 
-      if (booking.venue_type) {
-        add(venueIcons.get(booking.venue_type), venueLabel(booking.venue_type));
-      }
-      if (booking.generator_required === true) add(generatorIcon, "Generator required");
-
       const selectedOptions = uniqueIds((booking.booking_modifiers || [])
         .map(modifier => modifier.modifier_group_option_id))
         .map(id => options.get(id))
@@ -166,6 +162,11 @@ export async function loadBookingMarkerIcons(
           String(left.label_override || left.option_name || "").localeCompare(
             String(right.label_override || right.option_name || "")) ||
           left.id.localeCompare(right.id));
+      const selectedSources = new Set(selectedOptions.map(option => option.system_marker_source)
+        .filter(isSystemMarkerSource));
+      for (const [source, label] of SYSTEM_MARKER_SOURCES) {
+        if (selectedSources.has(source)) add(ruleIcons.get(source), label);
+      }
       for (const option of selectedOptions) {
         add(option.marker_icon_id, option.label_override || option.option_name || undefined);
       }
@@ -177,7 +178,7 @@ export async function loadBookingMarkerIcons(
       })));
     }
 
-    return { available: true, byBookingId };
+    return { available: !ruleResult.error, byBookingId };
   } catch {
     // Missing migration or temporary catalog outage must not break booking flows.
     console.warn("[booking-marker-icons] lookup failed");
