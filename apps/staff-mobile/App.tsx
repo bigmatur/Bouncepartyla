@@ -40,6 +40,48 @@ function AppShell() {
   const [chatNoticeVisible, setChatNoticeVisible] =
     useState(false);
 
+  const [messengerOpen, setMessengerOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const messengerOpenRef = useRef(messengerOpen);
+  const messengerPollEpochRef = useRef(0);
+  messengerOpenRef.current = messengerOpen;
+
+  const loadUnreadCount = useCallback(async () => {
+    if (AppState.currentState !== "active" || messengerOpenRef.current) return;
+    const epoch = ++messengerPollEpochRef.current;
+    try {
+      const count = await getDriverInternalUnreadCount();
+      if (AppState.currentState === "active" && !messengerOpenRef.current && messengerPollEpochRef.current === epoch) {
+        setUnreadCount(Math.max(0, count));
+      }
+    } catch {
+      // Retain the last known count when the messenger RPC is unavailable.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (messengerOpen) {
+      messengerPollEpochRef.current += 1;
+      setUnreadCount(0);
+      return;
+    }
+
+    const refreshIfActive = () => {
+      if (AppState.currentState === "active") void loadUnreadCount();
+    };
+    refreshIfActive();
+    const interval = setInterval(refreshIfActive, 8000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") refreshIfActive();
+      else messengerPollEpochRef.current += 1;
+    });
+    return () => {
+      messengerPollEpochRef.current += 1;
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [loadUnreadCount, messengerOpen]);
+
   const refreshChatUnread = useCallback(async () => {
     const result = await supabase.rpc(
       "get_my_staff_support_conversation",
@@ -83,6 +125,7 @@ function AppShell() {
   }, [refreshChatUnread, tab]);
 
   const openChat = useCallback(() => {
+    setMessengerOpen(false);
     setTab("chat");
     setChatUnread(0);
     setChatNoticeVisible(false);
@@ -100,7 +143,6 @@ function AppShell() {
           <DriverMessengerScreen
             onClose={() => {
               setMessengerOpen(false);
-              void loadUnreadCount();
             }}
           />
         ) : tab === "route" ? (
@@ -155,9 +197,10 @@ function AppShell() {
         >
           <View style={styles.tabBar}>
             <Pressable
-              onPress={() =>
-                setTab("route")
-              }
+              onPress={() => {
+                setMessengerOpen(false);
+                setTab("route");
+              }}
               style={({ pressed }) => [
                 styles.tabButton,
 
@@ -184,9 +227,10 @@ function AppShell() {
             </Pressable>
 
             <Pressable
-              onPress={() =>
-                setTab("shift")
-              }
+              onPress={() => {
+                setMessengerOpen(false);
+                setTab("shift");
+              }}
               style={({ pressed }) => [
                 styles.tabButton,
 
@@ -233,9 +277,10 @@ function AppShell() {
             </Pressable>
 
             <Pressable
-              onPress={() =>
-                setTab("more")
-              }
+              onPress={() => {
+                setMessengerOpen(false);
+                setTab("more");
+              }}
               style={({ pressed }) => [
                 styles.tabButton,
 

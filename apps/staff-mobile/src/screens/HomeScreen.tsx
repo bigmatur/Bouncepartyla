@@ -61,6 +61,7 @@ import {
 } from "../lib/mobileApi";
 import { HandoverModal } from "./HandoverModal";
 import { RouteCalendarModal } from "./RouteCalendarModal";
+import { RouteMapScreen } from "./RouteMapScreen";
 
 
 function formatRouteDate(value: string) {
@@ -478,11 +479,12 @@ const [
   const [actionPending, setActionPending] =
     useState(false);
 
+  const [routeMapOpen, setRouteMapOpen] = useState(false);
   const [navigationStop, setNavigationStop] =
     useState<MobileRouteStop | null>(null);
 
   const [carModeEnabled, setCarModeEnabled] =
-    useState(false);
+    useState(true);
 
   const [navigationMuted, setNavigationMuted] =
     useState(false);
@@ -2354,6 +2356,7 @@ useEffect(() => {
     ) : null}
   </Pressable>
 </View>
+<Pressable style={styles.todayDateButton} onPress={() => setRouteMapOpen(true)}><Text style={styles.todayDateValue}>Route Map</Text></Pressable>
       {error ? (
         <View
           style={styles.errorCard}
@@ -3533,6 +3536,9 @@ useEffect(() => {
         </>
       ) : null}
 
+      <Modal visible={routeMapOpen} animationType="slide" onRequestClose={() => setRouteMapOpen(false)}>
+        {routeMapOpen ? <RouteMapScreen date={selectedDate} onClose={() => setRouteMapOpen(false)} /> : null}
+      </Modal>
       <RouteCalendarModal
         visible={routeCalendarOpen}
 

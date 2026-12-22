@@ -6,6 +6,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { loadBookingMarkerIcons, type BookingMarkerIcon, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 function unauthorized(message = "Unauthorized") {
   return NextResponse.json({ success: false, error: message }, { status: 401 });
@@ -97,7 +98,7 @@ function sanitizeBooking(row: any, access: ReturnType<typeof getUnifiedAccess> e
   };
 }
 
-export async function GET(request: Request) {
+async function getBookings(request: Request) {
   const auth = await authenticate(request);
   if ("response" in auth) return auth.response;
 
@@ -246,4 +247,10 @@ export async function GET(request: Request) {
       },
     },
   });
+}
+
+export async function GET(request: Request) {
+  const response = await getBookings(request);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  return response;
 }
