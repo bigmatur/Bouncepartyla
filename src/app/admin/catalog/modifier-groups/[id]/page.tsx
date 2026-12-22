@@ -2,6 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import ModifierGroupSelectionFields from "./ModifierGroupSelectionFields";
 import SafePhotoUploadForm from "@/components/admin/SafePhotoUploadForm";
 import MarkerIconField from "./MarkerIconField";
+import CustomTextSettingsField from "./CustomTextSettingsField";
+import { customTextSettingsAvailable } from "@/lib/catalog/modifier-custom-text";
 import { loadMarkerIconChoices } from "@/lib/catalog/modifier-marker-icons";
 import {
   connectProductToGroupAction,
@@ -181,6 +183,7 @@ export default async function ModifierGroupDetailPage({
   const group = groupResult.data;
   const options = optionsResult.data || [];
   const markerIcons = await loadMarkerIconChoices(supabase);
+  const customTextAvailable = await customTextSettingsAvailable(supabase, id);
   const inventoryItems = (inventoryItemsResult.data || []).filter(
     (item: any) => item.active !== false
   );
@@ -516,6 +519,8 @@ export default async function ModifierGroupDetailPage({
                 </Field>
               </div>
 
+              {customTextAvailable && <CustomTextSettingsField />}
+
               {markerIcons.available && (
                 <MarkerIconField
                   choices={markerIcons.choices}
@@ -720,6 +725,19 @@ export default async function ModifierGroupDetailPage({
                             />
                           </Field>
                         </div>
+
+                        {customTextAvailable && (
+                          <CustomTextSettingsField
+                            key={String(option.id) + ":" + String(option.updated_at || "")}
+                            settings={{
+                              custom_text_enabled: option.custom_text_enabled === true,
+                              custom_text_required: option.custom_text_required === true,
+                              custom_text_label: option.custom_text_label ?? null,
+                              custom_text_placeholder: option.custom_text_placeholder ?? null,
+                              custom_text_max_length: option.custom_text_max_length ?? 250,
+                            }}
+                          />
+                        )}
 
                         {markerIcons.available && (
                           <MarkerIconField

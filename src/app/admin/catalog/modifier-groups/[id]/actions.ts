@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { resolveMarkerIconSelection } from "@/lib/catalog/modifier-marker-icons";
+import { resolveCustomTextSettings } from "@/lib/catalog/modifier-custom-text";
 
 const BUCKET_NAME = "catalog-images";
 
@@ -331,6 +332,22 @@ export async function createModifierGroupOptionAction(formData: FormData) {
     payload.marker_icon_id = markerIconId;
   }
 
+  const customTextSettings = await resolveCustomTextSettings({
+    supabase, formData, groupId,
+  });
+  if (customTextSettings !== undefined) {
+    Object.assign(payload, customTextSettings);
+    const result = await supabase
+      .from("modifier_group_options")
+      .insert(payload)
+      .select("id").single();
+    if (result.error || !result.data) {
+      throw new Error(result.error?.message || "Could not save custom text settings.");
+    }
+    revalidateGroup(groupId);
+    return;
+  }
+
   let { error } = await supabase
     .from("modifier_group_options")
     .insert(payload);
@@ -399,6 +416,24 @@ export async function updateModifierGroupOptionAction(formData: FormData) {
 
   if (markerIconId !== undefined) {
     payload.marker_icon_id = markerIconId;
+  }
+
+  const customTextSettings = await resolveCustomTextSettings({
+    supabase, formData, groupId, optionId,
+  });
+  if (customTextSettings !== undefined) {
+    Object.assign(payload, customTextSettings);
+    const result = await supabase
+      .from("modifier_group_options")
+      .update(payload)
+      .eq("id", optionId)
+      .eq("modifier_group_id", groupId)
+      .select("id").single();
+    if (result.error || !result.data) {
+      throw new Error(result.error?.message || "Could not save custom text settings.");
+    }
+    revalidateGroup(groupId);
+    return;
   }
 
   let { error } = await supabase
