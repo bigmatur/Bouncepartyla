@@ -227,6 +227,7 @@ export default async function BookingDetailsPage(props: PageProps) {
   }
 
   const supabase = await createClient();
+  const { data: { user: posUser } } = await supabase.auth.getUser();
 
   const [
     bookingResult,
@@ -269,6 +270,7 @@ export default async function BookingDetailsPage(props: PageProps) {
         tax_amount,
         total_amount,
         deposit_amount,
+        amount_paid,
         balance_due,
         discount_amount,
         created_at,
@@ -1443,10 +1445,10 @@ export default async function BookingDetailsPage(props: PageProps) {
               <div className="grid grid-cols-2 gap-2">
                 <div className="min-w-0 rounded-xl bg-emerald-50 px-3 py-2.5 ring-1 ring-emerald-100">
                   <div className="text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-700/70">
-                    Deposit
+                    Amount Paid
                   </div>
                   <div className="mt-1 truncate text-base font-bold text-emerald-700">
-                    {formatMoney(booking.deposit_amount)}
+                    {formatMoney(booking.amount_paid)}
                   </div>
                 </div>
 
@@ -1468,6 +1470,7 @@ export default async function BookingDetailsPage(props: PageProps) {
               </Link>
 
               <PaymentPosPanel
+                actorId={String(posUser?.id || "")}
                 bookingId={String(booking.id)}
                 balanceDue={Number(booking.balance_due || 0)}
                 paymentMethods={enabledPaymentMethods.map((row: any) => ({
@@ -1485,6 +1488,7 @@ export default async function BookingDetailsPage(props: PageProps) {
                   taxAmount: Number(booking.tax_amount || 0),
                   depositAmount: Number(booking.deposit_amount || 0),
                   totalAmount: Number(booking.total_amount || 0),
+                  amountPaid: Number(booking.amount_paid),
                   balanceDue: Number(booking.balance_due || 0),
                 }}
                 paymentAction={addPaymentAction}

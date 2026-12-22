@@ -1,7 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  addAtomicPosPaymentAction,
+  cancelAtomicPosPaymentRequestAction,
+  getAtomicPosFinancialStateAction,
+  getAtomicPosPaymentRequestStatusAction,
+} from "./atomic-payment-action";
+import {
+  readPendingAdminPosPayment,
+  getPendingAdminPosPaymentKey,
+  savePendingAdminPosPayment,
+  clearPendingAdminPosPayment,
+  clearPendingAdminPosPaymentUnlocked,
+  withAdminPosPaymentLock,
+  type PendingAdminPosPayment,
+} from "@/lib/booking/admin-pos-pending-payment";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useFormStatus } from "react-dom";
+import { useRouter } from "next/navigation";
 
 type PaymentMethod = {
   method: string;
@@ -28,6 +44,7 @@ type PaymentSummary = {
   taxAmount: number;
   depositAmount: number;
   totalAmount: number;
+  amountPaid: number;
   balanceDue: number;
 };
 
@@ -54,13 +71,13 @@ function PaymentProcessingOverlay() {
   );
 }
 
-function PaymentSubmitButton({ total }: { total: number }) {
+function PaymentSubmitButton({ total, blocked }: { total: number; blocked: boolean }) {
   const { pending } = useFormStatus();
 
   return (
     <button
       type="submit"
-      disabled={pending}
+      disabled={pending || blocked}
       className="inline-flex min-w-[170px] items-center justify-center gap-2 rounded-full bg-[#23313f] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-80"
     >
       {pending ? (
@@ -76,6 +93,7 @@ function PaymentSubmitButton({ total }: { total: number }) {
 }
 
 export default function PaymentPosPanel({
+  actorId,
   bookingId,
   balanceDue,
   paymentMethods,
@@ -84,6 +102,7 @@ export default function PaymentPosPanel({
   paymentAction,
   autoOpen,
 }: {
+  actorId: string;
   bookingId: string;
   balanceDue: number;
   paymentMethods: PaymentMethod[];
@@ -93,6 +112,63 @@ export default function PaymentPosPanel({
   autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [pendingPayment, setPendingPayment] = useState<PendingAdminPosPayment | null>(null);
+  const [storageReady, setStorageReady] = useState(false);
+  const [atomicBusy, setAtomicBusy] = useState(false);
+  const [atomicError, setAtomicError] = useState("");
+  const [atomicInfo, setAtomicInfo] = useState("");
+  const atomicBusyRef = useRef(false);
+  const [financialStateStale, setFinancialStateStale] = useState(true);
+  const router = useRouter();
+  const financialCheckSequence = useRef(0);
+  const financialStateStaleRef = useRef(true);
+  const openedFinancialState = useRef<string | null>(null);
+  const [verifiedFinancialStateKey, setVerifiedFinancialStateKey] = useState<string | null>(null);
+  const [financialCheckVersion, setFinancialCheckVersion] = useState(0);
+
+  function invalidateFinancialState() {
+    financialCheckSequence.current += 1;
+    financialStateStaleRef.current = true;
+    setVerifiedFinancialStateKey(null);
+    setFinancialStateStale(true);
+    setOpen(false);
+    setFinancialCheckVersion((version) => version + 1);
+  }
+
+  useEffect(() => {
+    const key = getPendingAdminPosPaymentKey(actorId, bookingId);
+    function restorePendingPayment() {
+      try {
+        const pending = readPendingAdminPosPayment(actorId, bookingId);
+        setPendingPayment(pending);
+        setStorageReady(true);
+        setAtomicError("");
+        setAtomicInfo("");
+      } catch {
+        setStorageReady(false);
+        setAtomicError("Unable to restore POS payment safely.");
+        setAtomicInfo("");
+      }
+    }
+    restorePendingPayment();
+    function handleStorage(event: StorageEvent) {
+      if (event.key === key || event.key === null) {
+        invalidateFinancialState();
+        restorePendingPayment();
+      }
+    }
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("offline", invalidateFinancialState);
+    window.addEventListener("online", invalidateFinancialState);
+    window.addEventListener("focus", invalidateFinancialState);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("offline", invalidateFinancialState);
+      window.removeEventListener("online", invalidateFinancialState);
+      window.removeEventListener("focus", invalidateFinancialState);
+    };
+  }, [actorId, bookingId]);
+
   const [paymentMethod, setPaymentMethod] = useState("");
   const [paymentAmount, setPaymentAmount] = useState(0);
   const [paymentAmountEdited, setPaymentAmountEdited] = useState(false);
@@ -101,9 +177,45 @@ export default function PaymentPosPanel({
   const [tipAmount, setTipAmount] = useState(0);
   const [tipAmountEdited, setTipAmountEdited] = useState(false);
   const [autoOpenedOnce, setAutoOpenedOnce] = useState(false);
+  const financialStateKey = JSON.stringify([actorId, bookingId, summary.totalAmount, summary.amountPaid, summary.balanceDue]);
+
+  useEffect(() => {
+    const sequence = ++financialCheckSequence.current;
+    financialStateStaleRef.current = true;
+    setVerifiedFinancialStateKey(null);
+    setFinancialStateStale(true);
+    if (!storageReady || pendingPayment || atomicBusy || !navigator.onLine) return;
+    getAtomicPosFinancialStateAction(bookingId)
+      .then((state) => {
+        if (sequence !== financialCheckSequence.current || !navigator.onLine) return;
+        if (state.bookingId === bookingId && state.totalAmount === summary.totalAmount &&
+            state.amountPaid === summary.amountPaid && state.balanceDue === summary.balanceDue) {
+          financialStateStaleRef.current = false;
+          setVerifiedFinancialStateKey(financialStateKey);
+          setFinancialStateStale(false);
+        } else {
+          setOpen(false);
+          router.refresh();
+        }
+      })
+      .catch(() => {
+        if (sequence !== financialCheckSequence.current) return;
+        financialStateStaleRef.current = true;
+        setVerifiedFinancialStateKey(null);
+        setFinancialStateStale(true);
+        setOpen(false);
+      });
+    return () => { financialCheckSequence.current += 1; };
+  }, [bookingId, storageReady, pendingPayment, atomicBusy, financialCheckVersion,
+    summary.totalAmount, summary.amountPaid, summary.balanceDue, financialStateKey, router]);
+
+  useEffect(() => {
+    if (open && openedFinancialState.current !== financialStateKey) invalidateFinancialState();
+  }, [open, financialStateKey]);
 
   const normalizedBalance = Math.max(0, Number(balanceDue || 0));
   const canPay = normalizedBalance > 0;
+  const posBlocked = !actorId || !storageReady || !!pendingPayment || atomicBusy || financialStateStale || verifiedFinancialStateKey !== financialStateKey;
   const safeDiscountAmount = Number(Math.max(0, Number(summary.discountAmount || 0)).toFixed(2));
   const liveTaxAmount = Number(summary.taxAmount || 0);
   const liveTotalAmount = Number(summary.totalAmount || 0);
@@ -116,6 +228,8 @@ export default function PaymentPosPanel({
   const totalChargeNow = Number((paymentAmount + tipAmount).toFixed(2));
 
   function openPos() {
+    if (financialStateStaleRef.current || posBlocked || !canPay) return;
+    openedFinancialState.current = financialStateKey;
     setPaymentMethod(defaultMethod);
     setPaymentAmount(liveBalanceDue);
     setPaymentAmountEdited(false);
@@ -148,13 +262,13 @@ export default function PaymentPosPanel({
   }
 
   useEffect(() => {
-    if (!autoOpen || autoOpenedOnce || open || !canPay) {
+    if (!autoOpen || autoOpenedOnce || open || !canPay || posBlocked) {
       return;
     }
 
     openPos();
     setAutoOpenedOnce(true);
-  }, [autoOpen, autoOpenedOnce, open, canPay]);
+  }, [autoOpen, autoOpenedOnce, open, canPay, posBlocked]);
 
   function applyTipPercent(percent: number) {
     const safePercent = Math.max(0, Number(percent || 0));
@@ -195,7 +309,234 @@ export default function PaymentPosPanel({
     setTipAmountEdited(false);
   }
 
-  function handlePaymentSubmit() {
+  function createAtomicPayment(formData: FormData): PendingAdminPosPayment {
+    if (openedFinancialState.current !== financialStateKey) throw new Error("Financial state changed. Reopen POS.");
+    return {
+      version: 1,
+      expectedTotalAmount: summary.totalAmount,
+      expectedAmountPaid: summary.amountPaid,
+      expectedBalanceDue: summary.balanceDue,
+      requestId: crypto.randomUUID(),
+      actorId,
+      bookingId,
+      method: String(formData.get("method") || "").trim().toLowerCase(),
+      amount: Number(formData.get("amount")),
+      baseAmount: Number(formData.get("baseAmount")),
+      tipAmount: Number(formData.get("tipAmount")),
+      note: String(formData.get("note") || "").trim(),
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  async function executeAtomicPayment(payment: PendingAdminPosPayment, clearTerminalPending = true): Promise<boolean> {
+    const result = await addAtomicPosPaymentAction(payment);
+    if (result.success === false) {
+      if ((result.code !== "STALE_FINANCIAL_STATE" && result.code !== "REQUEST_CANCELLED") ||
+          result.requestId !== payment.requestId || result.bookingId !== payment.bookingId ||
+          result.terminal !== true || result.authoritative !== true) {
+        throw new Error("Payment rejection mismatch or non-authoritative response.");
+      }
+      invalidateFinancialState();
+      if (clearTerminalPending) await clearPendingAdminPosPayment(actorId, bookingId, payment.requestId);
+      setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+      setAtomicError(result.code === "REQUEST_CANCELLED"
+        ? "Payment request was cancelled."
+        : "Payment was not recorded. Booking financial state changed.");
+      setAtomicInfo("");
+      router.refresh();
+      return true;
+    }
+    if (result.success !== true || result.requestId !== payment.requestId || result.bookingId !== payment.bookingId ||
+        result.terminal !== true || result.authoritative !== true || typeof result.paymentId !== "string" || !result.paymentId) {
+      throw new Error("Payment confirmation mismatch.");
+    }
+    invalidateFinancialState();
+    if (clearTerminalPending) await clearPendingAdminPosPayment(actorId, bookingId, payment.requestId);
+    setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+    setAtomicInfo("");
+    setOpen(false);
+    router.refresh();
+    return true;
+  }
+
+  async function submitAtomicPayment(formData: FormData) {
+    if (financialStateStaleRef.current || atomicBusyRef.current || posBlocked) return;
+    atomicBusyRef.current = true;
+    setAtomicBusy(true);
+    setAtomicError("");
+    setAtomicInfo("");
+    let saved = false;
+    try {
+      const payment = createAtomicPayment(formData);
+      await savePendingAdminPosPayment(payment);
+      saved = true;
+      setPendingPayment(payment);
+      setOpen(false);
+      await executeAtomicPayment(payment);
+    } catch (error) {
+      setAtomicError(saved ? "Payment not confirmed. Do not create a new payment."
+        : error instanceof Error ? error.message : "Payment was not submitted.");
+      try { setPendingPayment(readPendingAdminPosPayment(actorId, bookingId)); }
+      catch { setStorageReady(false); }
+    } finally {
+      atomicBusyRef.current = false;
+      setAtomicBusy(false);
+    }
+  }
+
+  async function runForExactPendingRequest<T>(
+    displayed: PendingAdminPosPayment,
+    operation: (payment: PendingAdminPosPayment) => Promise<T> | T,
+  ): Promise<T> {
+    return withAdminPosPaymentLock(actorId, bookingId, () => {
+      const current = readPendingAdminPosPayment(actorId, bookingId);
+      if (!current || current.requestId !== displayed.requestId || current.actorId !== actorId || current.bookingId !== bookingId) {
+        throw new Error("The pending POS request changed. No request was operated on.");
+      }
+      return operation(current);
+    });
+  }
+
+  async function retryAtomicPayment(displayed: PendingAdminPosPayment) {
+    if (atomicBusyRef.current || !storageReady) return;
+    atomicBusyRef.current = true;
+    setAtomicBusy(true);
+    setAtomicError("");
+    setAtomicInfo("");
+    try {
+      await runForExactPendingRequest(displayed, async (exact) => {
+        const terminal = await executeAtomicPayment(exact, false);
+        if (terminal) {
+          clearPendingAdminPosPaymentUnlocked(actorId, bookingId, exact.requestId);
+          setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+        }
+      });
+    } catch {
+      setAtomicError("Payment not confirmed. Do not create a new payment.");
+    } finally {
+      atomicBusyRef.current = false;
+      setAtomicBusy(false);
+    }
+  }
+
+  async function checkAtomicPaymentStatus(displayed: PendingAdminPosPayment) {
+    if (atomicBusyRef.current || !storageReady) return;
+    atomicBusyRef.current = true;
+    setAtomicBusy(true);
+    setAtomicError("");
+    setAtomicInfo("");
+    try {
+      const result = await runForExactPendingRequest(displayed, getAtomicPosPaymentRequestStatusAction);
+      if (result.requestId !== displayed.requestId || result.bookingId !== bookingId) {
+        throw new Error("Status response mismatch. Pending state was retained.");
+      }
+      if (result.success === true && result.terminal === true && result.authoritative === true) {
+        invalidateFinancialState();
+        await clearPendingAdminPosPayment(actorId, bookingId, displayed.requestId);
+        setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+        setAtomicInfo("Payment is already recorded on server.");
+        router.refresh();
+        return;
+      }
+      if (result.success === false) {
+        if (result.code === "REQUEST_IN_PROGRESS" && result.terminal === false && result.authoritative === true) {
+          setAtomicInfo("Server is still processing this request.");
+          return;
+        }
+        if (result.code === "REQUEST_NOT_REGISTERED" && result.terminal === false && result.authoritative === false) {
+          setAtomicError("Server has no record for this request yet. Pending state remains protected.");
+          return;
+        }
+        if ((result.code === "STALE_FINANCIAL_STATE" || result.code === "REQUEST_CANCELLED") &&
+            result.terminal === true && result.authoritative === true) {
+          invalidateFinancialState();
+          await clearPendingAdminPosPayment(actorId, bookingId, displayed.requestId);
+          setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+          setAtomicError(result.code === "REQUEST_CANCELLED"
+            ? "Payment request was cancelled."
+            : "Payment was rejected because financial state changed.");
+          router.refresh();
+          return;
+        }
+      }
+      setAtomicError("Status response was malformed or not authoritative. Pending state was retained.");
+    } catch (error) {
+      setAtomicError(error instanceof Error ? error.message : "Unable to verify pending payment status.");
+    } finally {
+      atomicBusyRef.current = false;
+      setAtomicBusy(false);
+    }
+  }
+
+  async function cancelAtomicPayment(displayed: PendingAdminPosPayment) {
+    if (atomicBusyRef.current || !storageReady) return;
+    if (!window.confirm("Cancel unresolved POS payment request? This does not refund or reverse money already received externally. Use only when terminal outcome is uncertain.")) return;
+    atomicBusyRef.current = true;
+    setAtomicBusy(true);
+    setAtomicError("");
+    setAtomicInfo("");
+    try {
+      const result = await runForExactPendingRequest(displayed, payment =>
+        cancelAtomicPosPaymentRequestAction(payment, "cancelled_in_pos_recovery_ui"));
+      if (result.requestId !== displayed.requestId || result.bookingId !== bookingId) {
+        throw new Error("Cancel response mismatch. Pending state was retained.");
+      }
+      if (result.success === true && result.terminal === true && result.authoritative === true) {
+        invalidateFinancialState();
+        await clearPendingAdminPosPayment(actorId, bookingId, displayed.requestId);
+        setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+        setAtomicInfo("Payment was already recorded. No payment was cancelled.");
+        router.refresh();
+        return;
+      }
+      if (result.success === false) {
+        if ((result.code === "REQUEST_CANCELLED" || result.code === "STALE_FINANCIAL_STATE") &&
+            result.terminal === true && result.authoritative === true) {
+          invalidateFinancialState();
+          await clearPendingAdminPosPayment(actorId, bookingId, displayed.requestId);
+          setPendingPayment(readPendingAdminPosPayment(actorId, bookingId));
+          setAtomicInfo(result.code === "REQUEST_CANCELLED" ? "Payment request cancelled." : "Request already closed due to financial-state mismatch.");
+          router.refresh();
+          return;
+        }
+        if (result.code === "REQUEST_IN_PROGRESS" && result.terminal === false && result.authoritative === true) {
+          setAtomicInfo("Request is still being processed. Try status check again.");
+          return;
+        }
+      }
+      setAtomicError("Cancel response was malformed or not authoritative. Pending state was retained.");
+    } catch (error) {
+      setAtomicError(error instanceof Error ? error.message : "Unable to cancel pending payment request.");
+    } finally {
+      atomicBusyRef.current = false;
+      setAtomicBusy(false);
+    }
+  }
+
+  function handlePaymentSubmit(event: FormEvent<HTMLFormElement>) {
+    if (openedFinancialState.current !== financialStateKey) {
+      event.preventDefault();
+      invalidateFinancialState();
+      return;
+    }
+    try {
+      if (financialStateStaleRef.current || posBlocked || atomicBusyRef.current || readPendingAdminPosPayment(actorId, bookingId)) {
+        event.preventDefault();
+        setAtomicError("Resolve the pending payment first.");
+        return;
+      }
+    } catch {
+      event.preventDefault();
+      setStorageReady(false);
+      setAtomicError("POS storage is unavailable.");
+      return;
+    }
+    const formData = new FormData(event.currentTarget);
+    if (String(formData.get("method") || "").trim().toLowerCase() !== "stripe") {
+      event.preventDefault();
+      void submitAtomicPayment(formData);
+      return;
+    }
     // After submit, allow server-refreshed balance to drive amount/tip again.
     setPaymentAmountEdited(false);
     setTipAmountEdited(false);
@@ -225,11 +566,46 @@ export default function PaymentPosPanel({
         <button
           type="button"
           onClick={openPos}
-          disabled={!canPay}
+          disabled={!canPay || posBlocked}
           className="mt-3 w-full rounded-full bg-[#23313f] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#18222d] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {canPay ? "Pay" : "No balance due"}
         </button>
+        {financialStateStale && storageReady && !pendingPayment && !atomicBusy && (
+          <button type="button" onClick={invalidateFinancialState} className="mt-3 w-full rounded-xl border p-2 text-sm font-semibold">
+            Refresh financial state
+          </button>
+        )}
+        {atomicError && (
+          <div role="alert" className="mt-3 rounded-xl bg-red-50 p-3 text-sm text-red-800">{atomicError}</div>
+        )}
+        {atomicInfo && (
+          <div className="mt-3 rounded-xl bg-blue-50 p-3 text-sm text-blue-800">{atomicInfo}</div>
+        )}
+        {pendingPayment && (
+          <div className="mt-3 rounded-xl bg-amber-50 p-3">
+            <strong>Unresolved payment</strong>
+            <div className="mt-1">{money(pendingPayment.amount)} - {pendingPayment.method}</div>
+            <div className="mt-1 text-xs text-[#8a5d00]">Request ID: {pendingPayment.requestId}</div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <button type="button" onClick={() => { if (pendingPayment) void retryAtomicPayment(pendingPayment); }}
+                disabled={atomicBusy || !storageReady}
+                className="rounded-lg border border-[#c48e2a] bg-[#fff7e5] px-3 py-2 text-sm font-semibold text-[#7a4f00] disabled:opacity-60">
+                Retry / Confirm
+              </button>
+              <button type="button" onClick={() => { if (pendingPayment) void checkAtomicPaymentStatus(pendingPayment); }}
+                disabled={atomicBusy || !storageReady}
+                className="rounded-lg border border-[#7aa3d1] bg-[#eef6ff] px-3 py-2 text-sm font-semibold text-[#1f4f82] disabled:opacity-60">
+                Check status
+              </button>
+              <button type="button" onClick={() => { if (pendingPayment) void cancelAtomicPayment(pendingPayment); }}
+                disabled={atomicBusy || !storageReady}
+                className="rounded-lg border border-[#c98b8b] bg-[#fff1f1] px-3 py-2 text-sm font-semibold text-[#8b2f2f] disabled:opacity-60">
+                Cancel request
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {open && (
@@ -463,8 +839,8 @@ export default function PaymentPosPanel({
                   </div>
 
                   <div className="flex items-center justify-between gap-3">
-                    <span>Deposit</span>
-                    <span className="font-semibold text-[#1f1e1b]">-{money(summary.depositAmount)}</span>
+                    <span>Amount Paid</span>
+                    <span className="font-semibold text-[#1f1e1b]">-{money(summary.amountPaid)}</span>
                   </div>
 
                   <div className="border-t border-[#e5dbce] pt-2">
@@ -501,7 +877,7 @@ export default function PaymentPosPanel({
                   Cancel
                 </button>
 
-                <PaymentSubmitButton total={totalChargeNow} />
+                <PaymentSubmitButton total={totalChargeNow} blocked={posBlocked || !canPay} />
               </div>
 
               <PaymentProcessingOverlay />

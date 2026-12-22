@@ -3,10 +3,31 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { verifyBookingDiscountPassword } from "@/lib/booking/discount-password";
 import { processNotificationQueueBestEffort } from "@/lib/notifications/engine";
 import { createStripeCheckoutSession } from "@/lib/payments/stripe";
+import { parseAtomicPosRecoveryResult } from "@/lib/booking/admin-pos-recovery-result";
+
+export class AtomicPosPaymentRejectedError extends Error {
+  readonly code = "STALE_FINANCIAL_STATE";
+  constructor(readonly requestId: string, readonly bookingId: string) {
+    super("Booking financial state changed.");
+    this.name = "AtomicPosPaymentRejectedError";
+  }
+}
+
+export class AtomicPosPaymentCancelledError extends Error {
+  readonly code = "REQUEST_CANCELLED";
+  constructor(readonly requestId: string, readonly bookingId: string) {
+    super("Atomic POS payment request was cancelled.");
+    this.name = "AtomicPosPaymentCancelledError";
+  }
+}
 
 export type AddBookingPaymentInput = {
   supabase: SupabaseClient;
   bookingId: string;
+  requestId?: string;
+  expectedTotalAmount?: number;
+  expectedAmountPaid?: number;
+  expectedBalanceDue?: number;
   amount: number;
   method: string;
   baseAmount?: number;
@@ -49,6 +70,70 @@ export async function addBookingPaymentCore(
     throw new Error("Payment amount must be greater than 0.");
   }
   if (!method) throw new Error("Payment method is required.");
+
+  // Only callers explicitly supplying a request ID enter the atomic flow.
+  if (method !== "stripe" && input.requestId !== undefined) {
+    const requestId = String(input.requestId || "").trim();
+    if (
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestId) ||
+      requestId === "00000000-0000-0000-0000-000000000000"
+    ) {
+      throw new Error("Invalid payment request ID.");
+    }
+    if (input.discountAmount != null) {
+      throw new Error("Atomic POS does not support discount changes.");
+    }
+
+    const rpcTipAmount = Number(input.tipAmount ?? 0);
+    const rpcBaseAmount = Number((amount - rpcTipAmount).toFixed(2));
+    if (
+      !Number.isFinite(rpcTipAmount) || rpcTipAmount < 0 || rpcTipAmount > amount ||
+      Number(amount.toFixed(2)) !== amount || Number(rpcTipAmount.toFixed(2)) !== rpcTipAmount
+    ) {
+      throw new Error("Invalid payment amount or tip.");
+    }
+    if (
+      input.baseAmount !== undefined &&
+      (!Number.isFinite(input.baseAmount) || input.baseAmount < 0 ||
+        (input.baseAmount > 0 && input.baseAmount !== rpcBaseAmount))
+    ) {
+      throw new Error("Invalid base payment amount.");
+    }
+
+    const { data, error } = await input.supabase.rpc("record_admin_pos_payment_atomic", {
+      p_request_id: requestId,
+      p_booking_id: bookingId,
+      p_amount: amount,
+      p_method: method,
+      p_tip_amount: rpcTipAmount,
+      p_note: note || null,
+      p_expected_total_amount: input.expectedTotalAmount ?? null,
+      p_expected_amount_paid: input.expectedAmountPaid ?? null,
+      p_expected_balance_due: input.expectedBalanceDue ?? null,
+    });
+    if (error) throw new Error(error.message);
+
+    const parsed = parseAtomicPosRecoveryResult(data, requestId, bookingId);
+    if (parsed.success === false) {
+      if (parsed.code === "STALE_FINANCIAL_STATE") throw new AtomicPosPaymentRejectedError(requestId, bookingId);
+      if (parsed.code === "REQUEST_CANCELLED") throw new AtomicPosPaymentCancelledError(requestId, bookingId);
+      throw new Error("Malformed non-terminal atomic POS response in execute RPC.");
+    }
+
+    const result = data as unknown as AddBookingPaymentResult | null;
+    if (
+      !result || typeof result.paymentId !== "string" || !result.paymentId ||
+      result.bookingId !== bookingId || result.method !== method || result.amount !== amount ||
+      result.baseAmount !== rpcBaseAmount || result.tipAmount !== rpcTipAmount ||
+      !Number.isFinite(result.discountAmount) || !Number.isFinite(result.taxAmount) ||
+      !Number.isFinite(result.totalAmount) || !Number.isFinite(result.balanceDue) ||
+      typeof result.paidAt !== "string" || result.stripeCheckoutUrl !== null
+    ) {
+      throw new Error("Invalid atomic POS payment response.");
+    }
+    await processNotificationQueueBestEffort({ bookingId, limit: 20 });
+    return result;
+  }
 
   let paymentId = "";
   let paidAt: string | null = null;

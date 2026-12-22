@@ -2,6 +2,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service";
 import { requireAdminPermission } from "@/lib/auth/require-admin";
+import { requireCustomerAccess } from "@/lib/auth/require-customer";
 import { cleanupExpiredCustomerCheckoutHoldsBestEffort } from "@/lib/booking/inventory-integrity";
 import {
   checkBookingItemAvailabilityCore,
@@ -118,6 +119,47 @@ export async function checkPublicBookingItemAvailabilityAction(
         ? "Available for the selected date and time."
         : "Not available for the selected date and time.",
   };
+}
+
+export async function checkCustomerBookingItemAvailabilityAction(
+  formData: FormData,
+) {
+  const { access } = await requireCustomerAccess();
+
+  const customerAuthUserId = String(
+    access.user?.id || "",
+  ).trim();
+
+  if (!customerAuthUserId) {
+    throw new Error("Customer session is required.");
+  }
+
+  const supabase = createServiceClient();
+
+  // Keep the same integrity cleanup behavior before availability checks.
+  await cleanupExpiredCustomerCheckoutHoldsBestEffort(
+    supabase as any,
+    25,
+  );
+
+  // Force customer actor regardless of input while preserving quantity/modifiers.
+  const customerFormData = new FormData();
+
+  for (const [key, value] of formData.entries()) {
+    if (key === "bookingActor") {
+      continue;
+    }
+
+    customerFormData.set(key, String(value));
+  }
+
+  customerFormData.set("bookingActor", "customer");
+  customerFormData.set("customerAuthUserId", customerAuthUserId);
+
+  return checkBookingItemAvailabilityCore(
+    supabase,
+    customerFormData,
+  );
 }
 
 export async function getAdminInventorySnapshotAction(

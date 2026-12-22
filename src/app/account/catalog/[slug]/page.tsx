@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 
-import { checkBookingItemAvailabilityAction } from "@/lib/booking/check-booking-item-availability";
+import { checkCustomerBookingItemAvailabilityAction } from "@/lib/booking/check-booking-item-availability";
 import CustomerShell from "@/components/account/CustomerShell";
 import ProductPhotoCarousel from "@/components/public/ProductPhotoCarousel";
 import { requireCustomerAccess } from "@/lib/auth/require-customer";
@@ -251,7 +251,7 @@ export default async function AccountProductDetailsPage({
     formData.set("eventEndTime", selectedEndTime);
     formData.set("bookingActor", "customer");
 
-    availabilityResult = await checkBookingItemAvailabilityAction(formData);
+    availabilityResult = await checkCustomerBookingItemAvailabilityAction(formData);
     availabilityStatus = availabilityResult?.available ? "available" : "unavailable";
   } catch {
     availabilityStatus = "unavailable";
