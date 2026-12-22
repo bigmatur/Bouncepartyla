@@ -5,6 +5,7 @@ import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
 import { createServiceClient } from "@/lib/supabase/service";
 
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 function unauthorized(message = "Unauthorized") {
   return NextResponse.json({ success: false, error: message }, { status: 401 });
@@ -61,7 +62,7 @@ async function authenticate(request: Request) {
   } as const;
 }
 
-export async function GET(
+async function getPayments(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
@@ -106,4 +107,13 @@ export async function GET(
       payments: paymentsResult.data || [],
     },
   });
+}
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const response = await getPayments(request, context);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  return response;
 }
