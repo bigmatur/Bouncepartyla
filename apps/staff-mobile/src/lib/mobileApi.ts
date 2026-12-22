@@ -961,6 +961,17 @@ export async function loadAdminRouteMarkerIconsFromMobile(date: string): Promise
   return result.data?.data || {};
 }
 
+export async function loadAdminPickingMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+  const result = await authenticatedFetch<{
+    success: true;
+    data: Record<string, unknown>;
+  }>(`/api/admin/mobile/inventory/picking/marker-icons?date=${encodeURIComponent(date)}`, {
+    method: "GET",
+  });
+  if (!result.success) return {};
+  return result.data?.data || {};
+}
+
 export type MobileAdminBookingsListResult = {
   bookings: any[];
   permissions: {

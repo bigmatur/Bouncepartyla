@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,8 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import { loadAdminPickingMarkerIconsFromMobile } from "../../lib/mobileApi";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 
 type RouteStop = {
   id: string;
@@ -186,6 +188,10 @@ function checklistGroups(booking: Booking, checklist: ChecklistItem[]) {
 export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
   const [date, setDate] = useState(localDateISO);
   const [orders, setOrders] = useState<PickOrder[]>([]);
+  const [markerIconsByBookingId, setMarkerIconsByBookingId] =
+    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const markerLoadVersion = useRef(0);
+  useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -194,6 +200,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
 
   const loadOrders = useCallback(async () => {
     setError("");
+    const markerVersion = ++markerLoadVersion.current;
     const stopsResult = await supabase
       .from("route_stops")
       .select("id, booking_id, stop_date, scheduled_start_time, driver_name, truck_name, sort_order")
@@ -203,12 +210,14 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
       .order("scheduled_start_time", { ascending: true })
       .order("created_at", { ascending: true });
 
+    if (markerVersion !== markerLoadVersion.current) return;
     if (stopsResult.error) throw new Error(stopsResult.error.message);
     const stops = (stopsResult.data || []).filter((stop) => stop.booking_id) as RouteStop[];
     const bookingIds = Array.from(new Set(stops.map((stop) => String(stop.booking_id))));
 
     if (bookingIds.length === 0) {
       setOrders([]);
+      setMarkerIconsByBookingId(new Map());
       return;
     }
 
@@ -250,6 +259,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
         .order("created_at", { ascending: true }),
     ]);
 
+    if (markerVersion !== markerLoadVersion.current) return;
     if (bookingsResult.error) throw new Error(bookingsResult.error.message);
     if (checklistResult.error) throw new Error(checklistResult.error.message);
 
@@ -261,11 +271,27 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
       checklistByBookingId.set(String(item.booking_id), rows);
     }
 
-    setOrders(stops.flatMap((stop) => {
+    const nextOrders = stops.flatMap((stop) => {
       const booking = bookingsById.get(String(stop.booking_id));
       const checklist = visibleChecklistItems(checklistByBookingId.get(String(stop.booking_id)) || []);
       return booking ? [{ stop, booking, checklist }] : [];
-    }));
+    });
+    setOrders(nextOrders);
+    setMarkerIconsByBookingId(new Map());
+
+    if (nextOrders.length > 0) {
+      const visibleIds = new Set(nextOrders.map(order => order.booking.id));
+      void loadAdminPickingMarkerIconsFromMobile(date).then(result => {
+        if (markerVersion !== markerLoadVersion.current) return;
+        const icons = new Map<string, MobileBookingMarkerIcon[]>();
+        for (const id of visibleIds) {
+          icons.set(id, normalizeBookingMarkerIcons(result[id]));
+        }
+        setMarkerIconsByBookingId(icons);
+      }).catch(() => {
+        // Picking operations remain usable without optional markers.
+      });
+    }
   }, [date]);
 
   useEffect(() => {
@@ -403,6 +429,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                     <View style={styles.sequence}><Text style={styles.sequenceText}>{index + 1}</Text></View>
                     <View style={styles.orderCopy}>
                       <Text style={styles.orderTitle} numberOfLines={2}>{customerName(order.booking)} · {bookingLabel(order.booking)}</Text>
+                      <MobileBookingMarkerIcons icons={markerIconsByBookingId.get(order.booking.id)} size={20} />
                       <Text style={styles.orderMeta}>{formatTime(order.stop.scheduled_start_time)} · {orderProgress.done}/{orderProgress.total} loaded</Text>
                       <Text style={styles.orderAddress} numberOfLines={2}>{address(order.booking) || "No delivery address"}</Text>
                     </View>
