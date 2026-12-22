@@ -950,6 +950,17 @@ export async function loadDriverRouteMarkerIconsFromMobile(date: string): Promis
   return result.data?.data || {};
 }
 
+export async function loadAdminRouteMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+  const result = await authenticatedFetch<{
+    success: true;
+    data: Record<string, unknown>;
+  }>(`/api/admin/mobile/routes/marker-icons?date=${encodeURIComponent(date)}`, {
+    method: "GET",
+  });
+  if (!result.success) return {};
+  return result.data?.data || {};
+}
+
 export type MobileAdminBookingsListResult = {
   bookings: any[];
   permissions: {
