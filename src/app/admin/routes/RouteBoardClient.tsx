@@ -2710,7 +2710,7 @@ const effectiveDeliveryDurationMin =
               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3.5 py-3 text-sm font-semibold text-[#1f1e1b] sm:px-5 sm:py-4">
                 <span>Options</span>
                 <span className="inline-flex shrink-0 items-center gap-2 text-xs font-semibold text-[#8b8177]">
-                  <span>{options.length}</span>
+                  <span>{options.length + (isBreakCard ? 0 : unmatchedOptionDetails.length)}</span>
                   <span className="transition-transform group-open:rotate-180">⌄</span>
                 </span>
               </summary>
@@ -2735,10 +2735,10 @@ const effectiveDeliveryDurationMin =
                       </div>
                     ))
                   ) : (
-                    <div>No options</div>
+                    (!unmatchedOptionDetails.length || isBreakCard) && <div>No options</div>
                   )}
                   {!isBreakCard && (
-                    <BookingOperationalOptionDetails details={unmatchedOptionDetails} />
+                    <BookingOperationalOptionDetails details={unmatchedOptionDetails} embedded />
                   )}
                 </div>
               </div>

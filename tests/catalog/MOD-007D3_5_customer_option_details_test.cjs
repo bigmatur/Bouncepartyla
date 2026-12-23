@@ -135,7 +135,12 @@ async function main(){
  assert.match(ui,/Item \$\{linked.index \+ 1\}/);
  assert.match(ui,/\{detail.text\}/);
  assert.doesNotMatch(ui,/dangerouslySetInnerHTML/);
- assert.match(read(base+"components/BookingDetailsMainColumn.tsx"),/details=\{details.custom_option_details\}/);
+ const column=read(base+"components/BookingDetailsMainColumn.tsx");
+ assert.match(column,/optionDetails=\{details.custom_option_details\}/);
+ assert.match(column,/details=\{unmatched\}/);
+ assert.match(column,/modifier.id === detail.id/);
+ assert.match(read(base+"components/BookingEquipment.tsx"),/detail.id === modifier.id && detail.bookingItemId === item.id/);
+ assert.match(read(base+"components/BookingAddOns.tsx"),/detail.id === modifier.id && detail.bookingItemId === null/);
  console.log("PASS: canonical customer identity states, exact ownership before modifier reads, cross-booking rejection, historical and duplicate-product details, missing schema fallback, guarded preview and customer UI wiring");
  console.log("NOTE: actual customer RPC/RLS, profile-only accounts, browser rendering and checkout regressions require staging.");
 }

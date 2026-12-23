@@ -1386,7 +1386,7 @@ export default async function BookingDetailsPage(props: PageProps) {
                                             : ""}
                                           {option.customText && (
                                             <div className="mt-1 whitespace-pre-wrap break-words text-[#23313f]">
-                                              <strong>{option.customTextLabel}:</strong> {option.customText}
+                                              <strong>Customer comment:</strong> {option.customText}
                                             </div>
                                           )}
                                         </div>
@@ -1436,7 +1436,7 @@ export default async function BookingDetailsPage(props: PageProps) {
             </div>
             {unlinkedOptionTexts.length > 0 && (
               <div className="border-t border-[#eee5d9] p-4">
-                <h4 className="text-sm font-semibold text-[#23313f]">Option details without a linked item</h4>
+                <h4 className="text-sm font-semibold text-[#23313f]">Other booking options</h4>
                 {unlinkedOptionTexts.map((row: any) => (
                   <p key={row.id} className="mt-2 whitespace-pre-wrap break-words text-sm text-[#6c6258]">
                     <strong>{modifierOptionsById.get(String(row.modifier_group_option_id || ""))?.option_name || modifiersById.get(String(row.modifier_id || ""))?.name || "Option"}:</strong> {row.custom_text}

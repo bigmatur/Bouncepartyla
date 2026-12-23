@@ -95,7 +95,7 @@ async function main(){
  }
  const app=fs.readFileSync(resolve(root,"src/app/admin/routes/driver/DriverRouteApp.tsx"),"utf8");
  assert.match(app,/BookingOperationalOptionDetails details=\{stop.optionDetails\}/);
- assert.match(app,/!breakStop && Boolean\(stop.optionDetails\?\.length\)/);
+ assert.doesNotMatch(app,/Option details \(/);
  console.log("PASS: active linked driver, staff routes.view, exact RLS stop/booking/date/assignment scope, cancelled/break exclusion, no early service reads, legacy failure fallback and UI wiring");
  console.log("NOTE: legacy email-only driver assignments intentionally fail closed for new text; real RLS and browser UI require staging.");
 }

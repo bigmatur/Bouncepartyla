@@ -13,7 +13,7 @@ export default function BookingCustomOptionDetails({
 
   return (
     <section className="rounded-[20px] border border-black/10 bg-white p-4 sm:rounded-[26px] sm:p-6">
-      <h2 className="text-lg font-semibold tracking-[-0.03em] sm:text-xl">Custom selections</h2>
+      <h2 className="text-lg font-semibold tracking-[-0.03em] sm:text-xl">Other booking options</h2>
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         {details.map((detail) => {
           const linked = detail.bookingItemId ? itemById.get(detail.bookingItemId) : undefined;
@@ -26,7 +26,7 @@ export default function BookingCustomOptionDetails({
             <article key={detail.id} className="min-w-0 rounded-[18px] border border-[#eadfce] bg-[#fbf7f1] px-4 py-3">
               <p className="break-words text-xs font-semibold text-[#9a7240]">{heading}</p>
               <p className="mt-1 break-words text-sm font-medium text-black/65">{detail.label}</p>
-              <p className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-black/85">{detail.text}</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-black/85"><strong>Customer comment: </strong>{detail.text}</p>
             </article>
           );
         })}

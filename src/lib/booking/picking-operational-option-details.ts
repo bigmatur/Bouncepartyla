@@ -11,7 +11,7 @@ const inactive = (status: unknown) =>
 // for scope, including when the existing admin screen uses a data client.
 export async function loadPickingOperationalOptionDetails(
   session: any, serviceFactory: () => any, date: string,
-  candidates?: ScopedOptionStop[],
+  candidates?: ScopedOptionStop[], includeAllOptions = false,
 ): Promise<Record<string, StopOptionDetails>> {
   if (!isOptionDetailsDate(date)) return {};
   const expected = candidates === undefined ? undefined : new Map(
@@ -57,7 +57,7 @@ export async function loadPickingOperationalOptionDetails(
     const stops = [...scoped.values()].filter(row => visible.has(row.booking_id!));
     if (!stops.length) return {};
     const details = await loadOperationalOptionDetails(
-      serviceFactory(), [...visible],
+      serviceFactory(), [...visible], includeAllOptions,
     );
     return optionDetailsByStop(stops, details);
   } catch {

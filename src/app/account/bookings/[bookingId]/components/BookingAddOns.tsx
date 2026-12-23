@@ -1,7 +1,10 @@
 import type { BookingModifier } from "../booking-types";
 
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+
 type BookingAddOnsProps = {
   modifiers: BookingModifier[];
+  optionDetails?: readonly OperationalOptionDetail[];
 };
 
 function formatMoney(
@@ -83,6 +86,7 @@ function getDescription(modifier: BookingModifier) {
 
 export default function BookingAddOns({
   modifiers,
+  optionDetails,
 }: BookingAddOnsProps) {
   const bookingLevelModifiers = Array.isArray(modifiers)
     ? modifiers.filter(
@@ -138,6 +142,8 @@ export default function BookingAddOns({
           const groupName = getGroupName(modifier);
           const optionName = getOptionName(modifier);
           const description = getDescription(modifier);
+          const comment = optionDetails?.find(detail =>
+            detail.id === modifier.id && detail.bookingItemId === null)?.text;
           const quantity = formatQuantity(
             modifier.quantity,
           );
@@ -170,6 +176,11 @@ export default function BookingAddOns({
                     {optionName}
                   </p>
 
+                  {comment?.trim() && (
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm text-black/85">
+                      <strong>Customer comment: </strong>{comment}
+                    </p>
+                  )}
                   {description ? (
                     <p className="mt-1.5 text-xs leading-5 text-black/45">
                       {description}

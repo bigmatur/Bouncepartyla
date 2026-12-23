@@ -13,9 +13,12 @@ import type {
   BookingModifier,
 } from "../booking-types";
 
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+
 type BookingEquipmentProps = {
   items: BookingItem[];
   modifiers: BookingModifier[];
+  optionDetails?: readonly OperationalOptionDetail[];
 };
 
 type GalleryImage = {
@@ -448,6 +451,7 @@ function ProductLightbox({
 export default function BookingEquipment({
   items,
   modifiers,
+  optionDetails,
 }: BookingEquipmentProps) {
   const safeItems = Array.isArray(items) ? items : [];
   const safeModifiers = Array.isArray(modifiers)
@@ -675,6 +679,8 @@ export default function BookingEquipment({
                                   formatQuantity(
                                     modifier.quantity,
                                   );
+                                const comment = optionDetails?.find(detail =>
+                                  detail.id === modifier.id && detail.bookingItemId === item.id)?.text;
                                 const optionDescription =
                                   getOptionDescription(
                                     modifier,
@@ -713,6 +719,11 @@ export default function BookingEquipment({
                                       ) : null}
                                     </div>
 
+                                    {comment?.trim() && (
+                                      <p className="ml-4 mt-1 whitespace-pre-wrap break-words text-sm text-black/85">
+                                        <strong>Customer comment: </strong>{comment}
+                                      </p>
+                                    )}
                                     {optionDescription ? (
                                       <p className="ml-4 mt-0.5 text-xs leading-5 text-black/40">
                                         {optionDescription}

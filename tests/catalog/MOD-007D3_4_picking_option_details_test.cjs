@@ -43,19 +43,20 @@ const stops=[stop(10),stop(11),stop(12,other,{stop_type:"pickup"}),stop(13,other
 const bookings=[{id:mine,status:"booked"},{id:other,status:"booked"},{id:hidden,status:"booked"},{id:canceled,status:"canceled"},{id:refunded,status:"refunded"}];
 const serviceTables={booking_modifiers:[
  {id:id(101),booking_id:mine,booking_item_id:id(201),modifier_group_option_id:id(301),custom_text:"Pink / Alice",notes:"private"},
+ {id:id(199),booking_id:mine,booking_item_id:id(201),modifier_id:id(302),quantity:1,custom_text:null},
  {id:id(102),booking_id:other,booking_item_id:null,modifier_group_option_id:null,custom_text:"Unrelated"},
  {id:id(103),booking_id:hidden,booking_item_id:null,modifier_group_option_id:null,custom_text:"Hidden"},
  {id:id(104),booking_id:canceled,booking_item_id:null,modifier_group_option_id:null,custom_text:"Canceled"},
  {id:id(105),booking_id:refunded,booking_item_id:null,modifier_group_option_id:null,custom_text:"Refunded"},
  {id:id(106),booking_id:noBooking,booking_item_id:null,modifier_group_option_id:null,custom_text:"No booking"},
- ],modifier_group_options:[{id:id(301),option_name:"Color",custom_text_label:"Name"}],
+ ],modifier_group_options:[{id:id(301),option_name:"Color",custom_text_label:"Name"}],modifiers:[{id:id(302),name:"Power Outlet"}],
  booking_items:[{id:id(201),booking_id:mine,products:{name:"Castle"}}]};
 let flags,calls,serviceCalls,serviceReads,routeRows,bookingRows;
 function reset(){flags={token:true,active:true,staff:true,permission:true,userId:uid,ignore:false,stopError:false,bookingError:false,lookupError:false,failService:false,failAuth:false};calls=[];serviceCalls=0;serviceReads=[];routeRows=stops;bookingRows=bookings;}
 function query(table,initial,ignore,error,log){
  let rows=initial;const call={table,fields:"",filters:[],ranges:[]};log.push(call);
  const filter=(k,v,fn)=>{call.filters.push([k,v]);if(!ignore)rows=rows.filter(fn);return q};
- const q={select(fields){call.fields=fields;return q},eq(k,v){return filter(k,v,r=>r[k]===v)},in(k,v){return filter(k,v,r=>v.includes(r[k]))},
+ const q={select(fields){call.fields=fields;if(table==="booking_modifiers")assert.ok(!fields.split(",").map(s=>s.trim()).includes("label"),"booking_modifiers.label does not exist");return q},eq(k,v){return filter(k,v,r=>r[k]===v)},in(k,v){return filter(k,v,r=>v.includes(r[k]))},
   not(k,op,v){if(k==="status")return filter(k,v,r=>!["cancelled","refunded"].includes(r.status));return q},
   order(){return q},range(a,b){call.ranges.push([a,b]);return Promise.resolve({data:rows.slice(a,b+1),error:error?{code:"42501"}:null})},
   then(ok,bad){return Promise.resolve({data:rows,error:error?{code:"42501"}:null}).then(ok,bad)}
@@ -99,6 +100,13 @@ async function main(){
  assert.deepEqual(calls[0].filters,[["stop_date",DATE],["stop_type","delivery"]]);
  assert.deepEqual(serviceReads.find(c=>c.table==="booking_modifiers").filters,[["booking_id",[mine]]]);
  assert.equal(serviceCalls,1);
+ reset();
+ const allResponse=await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[{id:id(10),booking_id:mine}],true);
+ assert.deepEqual(Object.keys(allResponse),[id(10)]);
+ assert.equal(allResponse[id(10)].details[0].label,"Color");
+ assert.equal(allResponse[id(10)].details[0].quantity,1);
+ assert.equal(allResponse[id(10)].details[1].label,"Power Outlet");
+ assert.equal(allResponse[id(10)].details[1].text,"");
  reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[{id:id(10),booking_id:mine},{id:id(11),booking_id:other}]),{[id(10)]:entry});
  reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[]),{});assert.equal(serviceCalls,0);
  reset();bookingRows=[];assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));assert.equal(serviceCalls,0);
@@ -115,7 +123,8 @@ async function main(){
  assert.match(web,/sessionSupabase, createServiceClient, selectedIso/);
  assert.match(web,/selectedBookings.flatMap/);
  assert.match(web,/entry\?\.bookingId === booking.id/);
- assert.match(web,/<BookingOperationalOptionDetails details=\{optionDetails\}/);
+ assert.match(web,/row.bookingItemId === group.key/);
+ assert.doesNotMatch(web,/Option details \(/);
  const mobile=read("apps/staff-mobile/src/admin/screens/AdminPickingScreen.tsx");
  assert.match(mobile,/markerVersion !== markerLoadVersion.current \|\| !result/);
  assert.match(mobile,/optionState\?\.date === date/);

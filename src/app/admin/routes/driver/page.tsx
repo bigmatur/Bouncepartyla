@@ -341,7 +341,7 @@ export default async function DriverRoutePage({
     Array.from(driverMarkerInputs.values()),
   );
   const optionDetailsByStopId = await loadDriverOperationalOptionDetails(
-    supabase, createServiceClient, access, selectedDate, stops.filter(canReadStopMarkers),
+    supabase, createServiceClient, access, selectedDate, stops.filter(canReadStopMarkers), true,
   );
 
   const stopsWithMarkerIcons = stops.map((stop: any) => ({

@@ -485,11 +485,6 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
             </div>
             <div className="mt-1 text-sm font-semibold text-[#1f1e1b]">{booking.customers?.full_name || "No customer"}</div>
             <BookingMarkerIcons icons={booking.markerIcons} className="mt-1.5" />
-            {Boolean(optionDetails?.length) && (
-              <div className="mt-1 line-clamp-2 break-words text-xs font-semibold text-[#6c6258]">
-                Option details ({optionDetails!.length}) · {optionDetails![0].text}
-              </div>
-            )}
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Delivery {formatDate(deliveryStop?.stop_date)} · {formatTime(deliveryStop?.scheduled_start_time, timeFormat)}{deliveryStop?.scheduled_end_time ? ` - ${formatTime(deliveryStop.scheduled_end_time, timeFormat)}` : ""}</div>
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Event {formatDate(booking.event_date)} · {formatTime(booking.event_start_time, timeFormat)} - {formatTime(booking.event_end_time, timeFormat)} · Driver {driverForBooking(booking)}</div>
             <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#8b8177]">{address(booking) || "No address"}</div>
@@ -502,7 +497,6 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
       </summary>
 
       <div className="border-t border-[#eee5d9] bg-[#fcfaf7] p-4 sm:p-5">
-        <BookingOperationalOptionDetails details={optionDetails} />
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <form action={rows[0]?.kind === "checklist" ? setAllWarehouseChecklistItemsAction : setAllWarehousePickingItemsAction}>
             <input type="hidden" name="bookingId" value={booking.id} />
@@ -532,6 +526,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
                 <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#6c6258]">{group.rows.length + group.additionalRows.length}</span>
               </div>
               <div className="grid gap-2 p-2 sm:p-3">
+                <BookingOperationalOptionDetails showProduct={false} details={optionDetails?.filter(row => row.bookingItemId === group.key)} />
                 {group.rows.map((row) => {
                   const picked = ["picked", "loaded", "installed", "returned", "consumed"].includes(row.status);
                   return (
@@ -580,6 +575,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
               </div>
             </section>
           ))}
+          <BookingOperationalOptionDetails details={optionDetails?.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))} />
           {rows.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d8cec0] bg-white px-4 py-8 text-center text-sm text-[#8b8177]">No inventory reservations for this booking.</div> : null}
         </div>
       </div>
@@ -734,7 +730,7 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
       const stop = deliveryStopForBooking(booking);
       return stop?.id && stop.booking_id === booking.id
         ? [{ id: stop.id, booking_id: booking.id }] : [];
-    }),
+    }), true,
   );
   const grouped = new Map<string, any[]>();
 

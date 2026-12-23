@@ -14,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function loadDriverOperationalOptionDetails(
   supabase: any, serviceFactory: () => any, access: DriverOptionAccess,
-  date: string, candidates: ScopedOptionStop[],
+  date: string, candidates: ScopedOptionStop[], includeAllOptions = false,
 ): Promise<Record<string, StopOptionDetails>> {
   if (!access.user?.id || !access.isActive || !isOptionDetailsDate(date)) return {};
   if (access.role !== "driver" && !access.can("routes.view")) return {};
@@ -60,7 +60,7 @@ export async function loadDriverOperationalOptionDetails(
     }
     if (!scoped.length) return {};
     const details = await loadOperationalOptionDetails(
-      serviceFactory(), scoped.map(stop => stop.booking_id!),
+      serviceFactory(), scoped.map(stop => stop.booking_id!), includeAllOptions,
     );
     return optionDetailsByStop(scoped, details);
   } catch {

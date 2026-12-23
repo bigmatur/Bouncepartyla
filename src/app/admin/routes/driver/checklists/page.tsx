@@ -1024,6 +1024,8 @@ export default async function DriverChecklistPage({
           const booking = bookingsById.get(bookingId) || null;
           const allChecklistItems = checklistByBookingId.get(bookingId) || [];
           const modifiers = modifiersByBookingId.get(bookingId) || [];
+          const scopedOptionDetails = optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
+            ? optionDetailsByStopId[stop.id]?.details || [] : [];
           const photos = (photosByBookingId.get(bookingId) || []).slice(0, 6);
           const bookingItems = Array.isArray(booking?.booking_items) ? booking.booking_items : [];
           const customer = getOne(booking?.customers);
@@ -1079,12 +1081,6 @@ export default async function DriverChecklistPage({
                       icons={canReadChecklistMarkers(stop) ? checklistMarkerIconsByBookingId.get(bookingId) : undefined}
                       className="mt-2"
                     />
-                    {optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id &&
-                      Boolean(optionDetailsByStopId[stop.id]?.details.length) && (
-                        <div className="mt-2 break-words text-xs font-semibold text-[#6c6258]">
-                          Option details ({optionDetailsByStopId[stop.id].details.length})
-                        </div>
-                      )}
 
                     <div className="mt-1 text-sm font-semibold text-[#9a723e]">
                       {deliveryTimeLabel(stop)}
@@ -1120,10 +1116,6 @@ export default async function DriverChecklistPage({
               </summary>
 
               <div className="space-y-5 border-t border-[#eee5d9] p-5">
-                <BookingOperationalOptionDetails details={
-                  optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
-                    ? optionDetailsByStopId[stop.id]?.details : undefined
-                } />
                 <div className="flex flex-wrap gap-2">
                   {maps && (
                     <a
@@ -1246,7 +1238,7 @@ export default async function DriverChecklistPage({
                   </section>
                 )}
 
-                {modifiers.length > 0 && (
+                {(modifiers.length > 0 || scopedOptionDetails.length > 0) && (
                   <section className="space-y-3">
                     <div className="text-xs font-semibold uppercase tracking-[0.16em] text-[#9a723e]">
                       Options
@@ -1263,6 +1255,11 @@ export default async function DriverChecklistPage({
                             {imageCard(item.image_url || modifier?.image_url || null, label)}
                             <div className="min-w-0 flex-1">
                               <div className="font-semibold text-[#1f1e1b]">{label}</div>
+                              {scopedOptionDetails.filter(detail => detail.id === item.id).map(detail => (
+                                <div key={detail.id} className="mt-1 whitespace-pre-wrap break-words text-sm text-[#23313f]">
+                                  <strong>Customer comment: </strong>{detail.text}
+                                </div>
+                              ))}
                             </div>
                             <div className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[11px] font-semibold text-[#6c6258] ring-1 ring-[#e5d8c6]">
                               Qty {Number(item.quantity || 1)}
@@ -1270,6 +1267,7 @@ export default async function DriverChecklistPage({
                           </div>
                         );
                       })}
+                      <BookingOperationalOptionDetails embedded details={scopedOptionDetails.filter(detail => !modifiers.some(item => item.id === detail.id))} />
                     </div>
                   </section>
                 )}

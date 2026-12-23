@@ -23,7 +23,7 @@ const b1=id(1),b2=id(2),b3=id(3),s1=id(4),s2=id(5),s3=id(6),i1=id(7),i2=id(8),o1
 const date="2026-12-21";
 const stops=[{id:s1,booking_id:b1},{id:s2,booking_id:b1},{id:s3,booking_id:b2},{id:id(12),booking_id:null}];
 const rows=[
- {id:m1,booking_id:b1,booking_item_id:i1,modifier_group_option_id:o1,custom_text:"Alice\nBlue"},
+ {id:m1,booking_id:b1,booking_item_id:i1,modifier_group_option_id:o1,quantity:2,custom_text:"Alice\nBlue"},
  {id:m2,booking_id:b1,booking_item_id:i2,modifier_group_option_id:o1,custom_text:"Bob"},
  {id:id(13),booking_id:b2,booking_item_id:i1,modifier_group_option_id:o1,custom_text:"Wrong item link"},
  {id:id(14),booking_id:b3,booking_item_id:i1,modifier_group_option_id:o1,custom_text:"Unrelated"},
@@ -33,10 +33,10 @@ function db(tables,{errors={},ignoreFilter=false}={}){
  return {calls,auth:{async getUser(){return {data:{user:{id:"staff"}}}}},from(table){
    const c={table,filters:[],fields:""};calls.push(c);
    let data=tables[table]||[];
-   const q={select(fields){c.fields=fields;return q},eq(k,v){c.filters.push([k,v]);return q},
+   const q={select(fields){c.fields=fields;if(table==="booking_modifiers")assert.ok(!fields.split(",").map(s=>s.trim()).includes("label"),"booking_modifiers.label does not exist");return q},eq(k,v){c.filters.push([k,v]);return q},
      not(k,op,v){assert.deepEqual([k,op,v],["custom_text","is",null]);return q},
      in(k,v){c.filters.push([k,v]);if(!ignoreFilter&&k!=="stop_type")data=data.filter(r=>v.includes(r[k]));return q},
-     order(k){assert.equal(k,"id");return q},range(a,b){c.range=[a,b];return Promise.resolve({data:data.slice(a,b+1),error:errors[table]})},
+     order(k){assert.equal(k,"id");return q},range(a,b){c.range=[a,b];const fault=typeof errors[table]==="function"?errors[table](c.fields):errors[table];const selected=c.fields.includes("custom_text")?data:data.map(({custom_text,...row})=>row);return Promise.resolve({data:selected.slice(a,b+1),error:fault})},
      then(ok,bad){return Promise.resolve({data,error:errors[table]}).then(ok,bad)}
    };return q;
  }};
@@ -62,6 +62,20 @@ async function main(){
  assert.equal(result[s1].details.length,2);
  assert.equal((await load(db(tables,{errors:{modifier_group_options:{code:"42501"}}}),[b1])).get(b1)[0].label,"Option details");
  assert.equal((await load(db(tables,{errors:{booking_modifiers:{code:"42703"}}}),[b1])).size,0);
+ const allTables={...tables,booking_modifiers:[...rows,{id:id(15),booking_id:b1,booking_item_id:i1,modifier_id:id(19),quantity:1,custom_text:null},{id:id(16),booking_id:b1,booking_item_id:i2,modifier_group_option_id:o1,custom_text:" "},{id:id(17),booking_id:b1,booking_item_id:i1,modifier_id:id(18),custom_text:null}],modifiers:[{id:id(18),name:"Historic legacy option"},{id:id(19),name:"Power Outlet"}]};
+ const allService=db(allTables,{ignoreFilter:true});
+ const all=await load(allService,[b1,b2],true);
+ assert.equal(all.has(b3),false);
+ assert.deepEqual(all.get(b1).map(r=>[r.label,r.text,r.quantity,r.bookingItemId]),[
+  ["Color","Alice\nBlue",2,i1],["Color","Bob",1,i2],
+  ["Power Outlet","",1,i1],["Color","",1,i2],["Historic legacy option","",1,i1]]);
+ assert.equal(all.get(b2)[0].bookingItemId,null);
+ assert.ok(!allService.calls.find(c=>c.table==="booking_modifiers").fields.match(/subtotal|unit_price|notes/));
+ assert.deepEqual((await load(db(allTables),[b1])).get(b1).map(row=>row.text),["Alice\nBlue","Bob"]);
+ const legacyAll=await load(db(allTables,{errors:{booking_modifiers:fields=>fields.includes("custom_text")?{code:"42703",message:"column custom_text does not exist"}:null}}),[b1],true);
+ assert.equal(legacyAll.get(b1).length,5);
+ assert.ok(legacyAll.get(b1).every(row=>row.text===""));
+ assert.equal((await load(db(allTables,{errors:{booking_modifiers:{code:"42501",message:"permission denied"}}}),[b1],true)).size,0);
  const empty=db(tables);assert.equal((await load(empty,[])).size,0);assert.equal(empty.calls.length,0);
  const many=Array.from({length:501},(_,i)=>({...rows[0],id:id(1000+i)}));
  assert.equal((await load(db({...tables,booking_modifiers:many}),[b1])).get(b1).length,501);
@@ -94,6 +108,9 @@ async function main(){
    assert.equal(serviceCalls,0);
    const response=await api.GET(req());
    assert.deepEqual(Object.keys(response.body.data),[s1,s2]);assert.equal(serviceCalls,1);
+   // Web-only release: existing mobile API stays text-only, even with unknown query flags.
+   const unchanged=await api.GET(new Request("https://test.invalid/?date="+date+"&includeOptions=1",{headers:{Authorization:"Bearer test"}}));
+   assert.deepEqual(unchanged.body,response.body);
  }
  const web=fs.readFileSync(resolve(root,"src/app/admin/routes/page.tsx"),"utf8");
  assert.match(web,/loadVisibleRouteOptionStops\(supabase, selectedDate/);

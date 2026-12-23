@@ -879,7 +879,6 @@ export default async function DriverStopPage({
               {mainProductName(stop)}
             </h2>
             <BookingMarkerIcons icons={bookingMarkerIcons} className="mt-2" />
-            <BookingOperationalOptionDetails details={operationalOptionDetails} />
 
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <div className="rounded-2xl bg-white p-4 ring-1 ring-[#eee5d9]">
@@ -1103,7 +1102,7 @@ export default async function DriverStopPage({
               </div>
             )}
 
-            {modifiers.length > 0 && (
+            {(modifiers.length > 0 || operationalOptionDetails.length > 0) && (
               <div className="rounded-2xl bg-[#fcfaf7] p-4 ring-1 ring-[#eee5d9]">
                 <div className="text-sm font-semibold text-[#1f1e1b]">
                   Options
@@ -1113,8 +1112,14 @@ export default async function DriverStopPage({
                   {modifiers.map((item) => (
                     <div key={item.id} className="rounded-xl bg-white px-3 py-2 ring-1 ring-[#eee5d9]">
                       {optionTitle(item)}
+                      {operationalOptionDetails.filter(detail => detail.id === item.id).map(detail => (
+                        <div key={detail.id} className="mt-1 whitespace-pre-wrap break-words text-[#23313f]">
+                          <strong>Customer comment: </strong>{detail.text}
+                        </div>
+                      ))}
                     </div>
                   ))}
+                  <BookingOperationalOptionDetails embedded details={operationalOptionDetails.filter(detail => !modifiers.some(item => item.id === detail.id))} />
                 </div>
               </div>
             )}
