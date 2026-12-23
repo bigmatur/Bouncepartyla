@@ -1463,6 +1463,12 @@ function SortableStopCard({
   const weather = compactWeather(weatherByStopId[stop.id]);
   const components = componentsForBooking(stop.booking_id, checklistItems);
   const options = optionsForBooking(stop.booking_id, modifiers);
+  const optionDetailById = new Map(
+    (optionDetails || []).map((detail) => [detail.id, detail] as const),
+  );
+  const unmatchedOptionDetails = (optionDetails || []).filter(
+    (detail) => !options.some((item) => item.id === detail.id),
+  );
   const referenceDateForBookingStop =
     String(stop.stop_date || selectedDate).slice(0, 10);
   const currentRouteStop =
@@ -2024,8 +2030,6 @@ const effectiveDeliveryDurationMin =
               <span className="block max-w-full min-w-0 flex-1 truncate text-xs font-medium text-[#7a736c] sm:whitespace-normal sm:text-sm sm:font-normal sm:text-[#8c857d]">{bookingAddress(stop)}</span>
             </div>
           )}
-
-          {!isBreakCard && <BookingOperationalOptionDetails details={optionDetails} />}
 
           <div className="mt-2 grid w-full min-w-0 max-w-full grid-cols-[repeat(3,minmax(0,1fr))] gap-2 overflow-hidden sm:mt-1.5 sm:flex sm:flex-wrap sm:overflow-visible">
             {isBreakCard && (
@@ -2722,10 +2726,19 @@ const effectiveDeliveryDurationMin =
                         <div className="font-medium text-[#1f1e1b]">
                           {formatModifierItem(item)}
                         </div>
+                        {!isBreakCard && optionDetailById.has(item.id) && (
+                          <div className="mt-1 whitespace-pre-wrap break-words text-sm text-[#23313f] [overflow-wrap:anywhere]">
+                            <span className="font-semibold">Customer comment: </span>
+                            {optionDetailById.get(item.id)?.text}
+                          </div>
+                        )}
                       </div>
                     ))
                   ) : (
                     <div>No options</div>
+                  )}
+                  {!isBreakCard && (
+                    <BookingOperationalOptionDetails details={unmatchedOptionDetails} />
                   )}
                 </div>
               </div>
