@@ -5,6 +5,7 @@ export type OperationalOptionDetail = {
   label: string;
   text: string;
   quantity?: number;
+  groupName?: string;
 };
 
 export type ScopedOptionStop = { id: string; booking_id: string | null };
@@ -55,17 +56,18 @@ export async function loadVisibleRouteOptionStops(
 // Only pass booking IDs derived from an already authorized view/stop scope.
 // Failure is isolated from routing, payments, pricing, and other operations.
 export async function loadOperationalOptionDetails(
-  service: any, scopedBookingIds: string[], includeAllOptions = false,
+  service: any, scopedBookingIds: string[], includeAllOptions = false, includeGroupNames = false,
 ): Promise<Map<string, OperationalOptionDetail[]>> {
   const ids = uniqueIds(scopedBookingIds);
   const output = new Map<string, OperationalOptionDetail[]>();
   if (!ids.length) return output;
   try {
-    const rows: Array<{ id: string; booking_id: string; booking_item_id: string | null; modifier_group_option_id: string | null; custom_text: string | null; quantity?: number | string | null; modifier_id?: string | null }> = [];
+    const rows: Array<{ id: string; booking_id: string; booking_item_id: string | null; modifier_group_option_id: string | null; custom_text: string | null; quantity?: number | string | null; modifier_id?: string | null; modifier_group_id?: string | null }> = [];
     for (const batch of chunks(ids, 25)) {
       for (let offset = 0; offset < 20000; offset += 500) {
         const baseFields = "id, booking_id, booking_item_id, modifier_group_option_id";
-        const allFields = baseFields + ", quantity, modifier_id";
+        const allFields = baseFields + ", quantity, modifier_id" +
+          (includeGroupNames ? ", modifier_group_id" : "");
         const read = (hasText: boolean) => {
           let query = service.from("booking_modifiers")
             .select(includeAllOptions
@@ -117,6 +119,34 @@ export async function loadOperationalOptionDetails(
         } catch { /* Preserve the option even if the old catalog no longer exists. */ }
       }
     }
+    // Picking needs the actual group title, not a guess from the selected value.
+    // Keep catalog enrichment optional so missing metadata never hides the choices.
+    const optionGroupIds = new Map<string, string>();
+    const groupNames = new Map<string, string>();
+    if (includeAllOptions && includeGroupNames) {
+      for (const batch of chunks(uniqueIds(rows.map(row => row.modifier_group_option_id)))) {
+        try {
+          const result = await service.from("modifier_group_options")
+            .select("id, modifier_group_id").in("id", batch);
+          if (!result.error) for (const row of result.data || []) {
+            if (batch.includes(row.id) && typeof row.modifier_group_id === "string" &&
+                UUID.test(row.modifier_group_id)) optionGroupIds.set(row.id, row.modifier_group_id);
+          }
+        } catch { /* Keep the selected option label if group metadata is unavailable. */ }
+      }
+      const groupIds = uniqueIds(rows.map(row =>
+        row.modifier_group_id || optionGroupIds.get(row.modifier_group_option_id || "")));
+      for (const batch of chunks(groupIds)) {
+        try {
+          const result = await service.from("modifier_groups").select("id, name").in("id", batch);
+          if (!result.error) for (const row of result.data || []) {
+            if (batch.includes(row.id) && typeof row.name === "string" && row.name.trim()) {
+              groupNames.set(row.id, row.name.trim());
+            }
+          }
+        } catch { /* Keep the selected option label if group metadata is unavailable. */ }
+      }
+    }
     const items = new Map<string, { bookingId: string; name: string | null }>();
     const itemIdsByBooking = new Map<string, string[]>();
     for (const row of rows) {
@@ -147,7 +177,10 @@ export async function loadOperationalOptionDetails(
       seen.add(key);
       const product = items.get(row.booking_item_id || "");
       const exactItem = product?.bookingId === row.booking_id;
+      const groupName = groupNames.get(row.modifier_group_id ||
+        optionGroupIds.get(row.modifier_group_option_id || "") || "");
       const detail = {
+        ...(groupName ? { groupName } : {}),
         id: row.id,
         bookingItemId: exactItem ? row.booking_item_id : null,
         productName: exactItem ? product?.name || null : null,

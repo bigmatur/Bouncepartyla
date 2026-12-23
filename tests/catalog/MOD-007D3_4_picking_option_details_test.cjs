@@ -43,16 +43,16 @@ const stops=[stop(10),stop(11),stop(12,other,{stop_type:"pickup"}),stop(13,other
 const bookings=[{id:mine,status:"booked"},{id:other,status:"booked"},{id:hidden,status:"booked"},{id:canceled,status:"canceled"},{id:refunded,status:"refunded"}];
 const serviceTables={booking_modifiers:[
  {id:id(101),booking_id:mine,booking_item_id:id(201),modifier_group_option_id:id(301),custom_text:"Pink / Alice",notes:"private"},
- {id:id(199),booking_id:mine,booking_item_id:id(201),modifier_id:id(302),quantity:1,custom_text:null},
+ {id:id(199),booking_id:mine,booking_item_id:id(201),modifier_id:id(302),modifier_group_id:id(402),quantity:1,custom_text:null},
  {id:id(102),booking_id:other,booking_item_id:null,modifier_group_option_id:null,custom_text:"Unrelated"},
  {id:id(103),booking_id:hidden,booking_item_id:null,modifier_group_option_id:null,custom_text:"Hidden"},
  {id:id(104),booking_id:canceled,booking_item_id:null,modifier_group_option_id:null,custom_text:"Canceled"},
  {id:id(105),booking_id:refunded,booking_item_id:null,modifier_group_option_id:null,custom_text:"Refunded"},
  {id:id(106),booking_id:noBooking,booking_item_id:null,modifier_group_option_id:null,custom_text:"No booking"},
- ],modifier_group_options:[{id:id(301),option_name:"Color",custom_text_label:"Name"}],modifiers:[{id:id(302),name:"Power Outlet"}],
+ ],modifier_group_options:[{id:id(301),option_name:"Color",modifier_group_id:id(401),custom_text_label:"Name"}],modifier_groups:[{id:id(401),name:"Balloon colors"},{id:id(402),name:"Power source"},{id:id(900),name:"Unrelated"}],modifiers:[{id:id(302),name:"Power Outlet"}],
  booking_items:[{id:id(201),booking_id:mine,products:{name:"Castle"}}]};
 let flags,calls,serviceCalls,serviceReads,routeRows,bookingRows;
-function reset(){flags={token:true,active:true,staff:true,permission:true,userId:uid,ignore:false,stopError:false,bookingError:false,lookupError:false,failService:false,failAuth:false};calls=[];serviceCalls=0;serviceReads=[];routeRows=stops;bookingRows=bookings;}
+function reset(){flags={token:true,active:true,staff:true,permission:true,userId:uid,ignore:false,stopError:false,bookingError:false,lookupError:false,failService:false,failAuth:false,groupError:false};calls=[];serviceCalls=0;serviceReads=[];routeRows=stops;bookingRows=bookings;}
 function query(table,initial,ignore,error,log){
  let rows=initial;const call={table,fields:"",filters:[],ranges:[]};log.push(call);
  const filter=(k,v,fn)=>{call.filters.push([k,v]);if(!ignore)rows=rows.filter(fn);return q};
@@ -67,7 +67,7 @@ const caller={auth:{getUser:async()=>flags.token?{data:{user:{id:uid}}}:{error:n
   if(table==="route_stops")return query(table,routeRows.filter(r=>!r.rlsHidden),flags.ignore,flags.stopError,calls);
   assert.equal(table,"bookings");return query(table,bookingRows,flags.ignore,flags.bookingError,calls);
  }};
-const service={from(table){assert.ok(table in serviceTables,table);return query(table,serviceTables[table],true,flags.lookupError&&table==="booking_modifiers",serviceReads)}};
+const service={from(table){assert.ok(table in serviceTables,table);return query(table,serviceTables[table],true,(flags.lookupError&&table==="booking_modifiers")||(flags.groupError&&table==="modifier_groups"),serviceReads)}};
 function factory(){serviceCalls++;if(flags.failService)throw Error("unavailable");return service}
 const api=compile(read("src/app/api/admin/mobile/inventory/picking/option-details/route.ts"),{
  "next/server":{NextResponse:{json:(body,init)=>new Response(JSON.stringify(body),init)}},
@@ -105,9 +105,18 @@ async function main(){
  assert.deepEqual(Object.keys(allResponse),[id(10)]);
  assert.equal(allResponse[id(10)].details[0].label,"Color");
  assert.equal(allResponse[id(10)].details[0].quantity,1);
+ assert.equal(allResponse[id(10)].details[0].groupName,"Balloon colors");
+ assert.equal(allResponse[id(10)].details[1].groupName,"Power source");
+ assert.deepEqual(serviceReads.find(c=>c.table==="modifier_groups").filters,[["id",[id(401),id(402)]]]);
  assert.equal(allResponse[id(10)].details[1].label,"Power Outlet");
  assert.equal(allResponse[id(10)].details[1].text,"");
+ reset();flags.groupError=true;
+ const fallback=await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[{id:id(10),booking_id:mine}],true);
+ assert.equal(fallback[id(10)].details[0].label,"Color");
+ assert.equal(fallback[id(10)].details[0].text,"Pink / Alice");
+ assert.equal(fallback[id(10)].details[0].groupName,undefined);
  reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[{id:id(10),booking_id:mine},{id:id(11),booking_id:other}]),{[id(10)]:entry});
+ assert.ok(!serviceReads.some(c=>c.table==="modifier_groups"));
  reset();assert.deepEqual(await picking.loadPickingOperationalOptionDetails(caller,factory,DATE,[]),{});assert.equal(serviceCalls,0);
  reset();bookingRows=[];assert.deepEqual(await (await api.GET(req())).json(),empty(DATE));assert.equal(serviceCalls,0);
  for(const change of [{stopError:true},{bookingError:true}]){
@@ -125,6 +134,9 @@ async function main(){
  assert.match(web,/entry\?\.bookingId === booking.id/);
  assert.match(web,/row.bookingItemId === group.key/);
  assert.doesNotMatch(web,/Option details \(/);
+ const component=read("src/components/admin/BookingOperationalOptionDetails.tsx");
+ assert.match(component,/row\.groupName &&/);
+ assert.match(component,/\{row\.groupName\}/);
  const mobile=read("apps/staff-mobile/src/admin/screens/AdminPickingScreen.tsx");
  assert.match(mobile,/markerVersion !== markerLoadVersion.current \|\| !result/);
  assert.match(mobile,/optionState\?\.date === date/);
