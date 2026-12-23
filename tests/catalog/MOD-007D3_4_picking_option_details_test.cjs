@@ -33,6 +33,8 @@ function compile(source, deps = {}, names = []) {
 const read = p => fs.readFileSync(resolve(root,p),"utf8");
 const shared = compile(read("src/lib/booking/operational-option-details.ts"), {},
   ["isOptionDetailsDate","loadOperationalOptionDetails","optionDetailsByStop"]);
+const layout = compile(read("src/lib/booking/picking-option-layout.ts"), {},
+  ["partitionPickingOptions"]);
 const picking = compile(read("src/lib/booking/picking-operational-option-details.ts"),
   {"./operational-option-details":shared}, ["loadPickingOperationalOptionDetails"]);
 const DATE="2026-12-22";
@@ -83,7 +85,44 @@ const api=compile(read("src/app/api/admin/mobile/inventory/picking/option-detail
 const req=(date=DATE,token="valid")=>new Request("https://test.invalid/?date="+date+"&bookingId="+other+"&stopId="+id(12),{headers:token?{Authorization:"Bearer "+token}:{}});
 async function status(code,request=req()) {const res=await api.GET(request);assert.equal(res.status,code);assert.equal(res.headers.get("cache-control"),"private, no-store");assert.equal(serviceCalls,0)}
 const empty=date=>({success:true,date,data:{}});
+function testLayout() {
+ const choice=(id,bookingItemId,label,text="")=>({id,bookingItemId,productName:"Castle",groupName:"Color",label,text});
+ const option1=choice("balls-a","item-a","Pink/White/Clear","Extra pink");
+ const option2=choice("balls-b","item-b","Pink/White/Clear","Extra white");
+ const option3=choice("same-stock","item-a","White","Separate selection");
+ const info=choice("grass","item-a","Grass");
+ const missing=choice("balloons","item-a","Light Pink","blue");
+ const noInventory=choice("no-inventory","item-a","Generator");
+ const canceled=choice("canceled","item-a","Cone");
+ const normalComponent=choice("base-component","item-a","Normal component");
+ const mismatch=choice("mismatch","item-b","Generator");
+ const unlinked=choice("unlinked",null,"House");
+ const link=(id,booking_item_id,inventory_item_id,track_inventory=true)=>({id,booking_item_id,inventory_item_id,track_inventory});
+ const modifiers=[
+  link("balls-a","item-a","balls"),link("balls-b","item-b","balls"),
+  link("same-stock","item-a","balls"),link("grass","item-a",null,false),
+  link("balloons","item-a","balloons"),link("no-inventory","item-a",null),
+  link("canceled","item-a","cone"),link("base-component","item-a","base"),
+  link("mismatch","item-a","balls"),link("unlinked",null,"balls"),
+ ];
+ const row=(id,bookingItemId,inventoryItemId,extra={})=>({id,bookingItemId,inventoryItemId,isAdditional:true,status:"reserved",...extra});
+ const rows=[row("row-b","item-b","balls"),row("row-a-first","item-a","balls"),
+  row("row-a-second","item-a","balls"),row("row-base","item-a","base",{isAdditional:false}),
+  row("row-cone","item-a","cone",{status:"cancelled"}),row("row-unlinked","","balls")];
+ const details=[option1,option2,option3,info,missing,noInventory,canceled,normalComponent,mismatch,unlinked];
+ const result=layout.partitionPickingOptions(details,modifiers,rows);
+ assert.deepEqual(result.attachedByRowId.get("row-a-first"),[option1,option3]);
+ assert.deepEqual(result.attachedByRowId.get("row-b"),[option2]);
+ assert.equal(result.attachedByRowId.has("row-a-second"),false);
+ assert.deepEqual(result.informational,[info,missing,noInventory,canceled,normalComponent,mismatch,unlinked]);
+ assert.deepEqual([...result.unmatchedStockIds],["balloons","no-inventory","canceled","base-component","mismatch","unlinked"]);
+ assert.deepEqual(layout.partitionPickingOptions(details,modifiers,[]).informational,details);
+ assert.deepEqual(layout.partitionPickingOptions(details,[],rows).informational,details);
+ assert.deepEqual(layout.partitionPickingOptions().informational,[]);
+ assert.equal(result.informational.length+[...result.attachedByRowId.values()].flat().length,details.length);
+}
 async function main(){
+ testLayout();
  process.env.NEXT_PUBLIC_SUPABASE_URL="https://test.invalid";process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY="test";
  reset();await status(401,req(DATE,""));
  reset();flags.token=false;await status(401);
@@ -133,9 +172,15 @@ async function main(){
  assert.match(web,/selectedBookings.flatMap/);
  assert.match(web,/entry\?\.bookingId === booking.id/);
  assert.match(web,/row.bookingItemId === group.key/);
+ assert.match(web,/partitionPickingOptions\(/);
+ assert.match(web,/itemGroups\.flatMap\(group => group\.additionalRows\)/);
+ assert.match(web,/details=\{informational\.filter/);
+ assert.match(web,/attachedByRowId\.get\(row\.id\)\?\.map/);
+ assert.match(web,/Customer comment: /);
  assert.doesNotMatch(web,/Option details \(/);
  const component=read("src/components/admin/BookingOperationalOptionDetails.tsx");
  assert.match(component,/row\.groupName &&/);
+ assert.match(component,/No matching additional picking item/);
  assert.match(component,/\{row\.groupName\}/);
  const mobile=read("apps/staff-mobile/src/admin/screens/AdminPickingScreen.tsx");
  assert.match(mobile,/markerVersion !== markerLoadVersion.current \|\| !result/);
