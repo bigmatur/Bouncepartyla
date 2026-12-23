@@ -49,14 +49,19 @@ import {
 } from "../features/routes/routeActions";
 
 import { supabase } from "../lib/supabase";
+import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../components/MobileOperationalOptionDetails";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../components/MobileBookingMarkerIcons";
 import {
   collectDriverManualPaymentFromMobile,
+  loadDriverRouteMarkerIconsFromMobile,
+  loadDriverRouteOptionDetailsFromMobile,
   reportDriverPaymentNotCollectedFromMobile,
   type MobileDriverManualPaymentMethod,
   type MobileDriverPaymentNotCollectedReason,
 } from "../lib/mobileApi";
 import { HandoverModal } from "./HandoverModal";
 import { RouteCalendarModal } from "./RouteCalendarModal";
+import { RouteMapScreen } from "./RouteMapScreen";
 
 
 function formatRouteDate(value: string) {
@@ -393,6 +398,79 @@ const [
   const [route, setRoute] =
     useState<TodayDriverRoute | null>(null);
 
+  const [routeMarkerState, setRouteMarkerState] = useState<{
+    route: TodayDriverRoute;
+    icons: Map<string, MobileBookingMarkerIcon[]>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!route?.stops.length) {
+      setRouteMarkerState(null);
+      return;
+    }
+
+    let current = true;
+    // The existing route, weather and payment loaders remain independent.
+    // The marker endpoint independently verifies the driver's assignment.
+    setRouteMarkerState(null);
+    void loadDriverRouteMarkerIconsFromMobile(route.date).then(result => {
+      if (!current) return;
+      const icons = new Map<string, MobileBookingMarkerIcon[]>();
+      for (const stop of route.stops) {
+        if (!stop.booking_id || isBreakStop(stop)) continue;
+        icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
+      }
+      setRouteMarkerState({ route, icons });
+    }).catch(() => {
+      // An unavailable marker endpoint cannot block driver work.
+    });
+
+    return () => { current = false; };
+  }, [route]);
+
+  // Never render a late response against a newer route snapshot.
+  const markerIconsByStopId =
+    routeMarkerState && routeMarkerState.route === route
+      ? routeMarkerState.icons
+      : null;
+
+  const [routeOptionState, setRouteOptionState] = useState<{
+    route: TodayDriverRoute;
+    details: Map<string, MobileOperationalOptionDetail[]>;
+  } | null>(null);
+
+  useEffect(() => {
+    setRouteOptionState(null);
+    if (!route?.stops.length || route.date !== selectedDate) return;
+
+    let current = true;
+    // Keep custom text independent from route, markers, payments and checklist actions.
+    void loadDriverRouteOptionDetailsFromMobile(route.date).then(result => {
+      if (!current || !result || result.date !== route.date ||
+          result.driverId !== route.driver.id) return;
+      const details = new Map<string, MobileOperationalOptionDetail[]>();
+      for (const stop of route.stops) {
+        if (!stop.booking_id || stop.stop_date !== route.date ||
+            stop.driver_name !== route.driver.name || isBreakStop(stop) ||
+            !["delivery", "pickup"].includes(String(stop.stop_type || "")) ||
+            ["cancelled", "canceled"].includes(String(stop.status || "").toLowerCase())) continue;
+        const entry = result.data[stop.id];
+        if (entry?.bookingId === stop.booking_id) {
+          details.set(stop.id, normalizeOperationalOptionDetails(entry.details));
+        }
+      }
+      setRouteOptionState({ route, details });
+    }).catch(() => {
+      // Missing or unavailable option-text endpoint must never block driver work.
+    });
+    return () => { current = false; };
+  }, [route, selectedDate]);
+
+  // Avoid displaying stale text when changing route/date, even if the next date request fails.
+  const optionDetailsByStopId =
+    routeOptionState && routeOptionState.route === route && route?.date === selectedDate
+      ? routeOptionState.details : null;
+
   const [loading, setLoading] = useState(true);
 
   const [refreshing, setRefreshing] =
@@ -401,11 +479,12 @@ const [
   const [actionPending, setActionPending] =
     useState(false);
 
+  const [routeMapOpen, setRouteMapOpen] = useState(false);
   const [navigationStop, setNavigationStop] =
     useState<MobileRouteStop | null>(null);
 
   const [carModeEnabled, setCarModeEnabled] =
-    useState(false);
+    useState(true);
 
   const [navigationMuted, setNavigationMuted] =
     useState(false);
@@ -2277,6 +2356,7 @@ useEffect(() => {
     ) : null}
   </Pressable>
 </View>
+<Pressable style={styles.todayDateButton} onPress={() => setRouteMapOpen(true)}><Text style={styles.todayDateValue}>Route Map</Text></Pressable>
       {error ? (
         <View
           style={styles.errorCard}
@@ -2679,6 +2759,17 @@ useEffect(() => {
                   <Text style={styles.primaryActionSecondaryText}>SMS customer</Text>
                 </Pressable>
               </View>
+
+              {!isBreakStop(activeStop) ? (
+                <MobileBookingMarkerIcons
+                  icons={markerIconsByStopId?.get(activeStop.id)}
+                  size={28}
+                />
+              ) : null}
+
+              {!isBreakStop(activeStop) ? (
+                <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(activeStop.id)} />
+              ) : null}
 
               {activeStop.items_summary ? (
                 <View
@@ -3369,6 +3460,18 @@ useEffect(() => {
                           ) : null}
                         </View>
 
+                        {!isBreak ? (
+                          <MobileBookingMarkerIcons
+                            icons={markerIconsByStopId?.get(stop.id)}
+                            size={20}
+                            maxItems={6}
+                          />
+                        ) : null}
+
+                        {!isBreak ? (
+                          <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(stop.id)} compact />
+                        ) : null}
+
                         {!isBreak && stop.weather ? (
                           <Text
                             style={{ color: "#5f735c", fontSize: 11, fontWeight: "800", marginTop: 5 }}
@@ -3433,6 +3536,9 @@ useEffect(() => {
         </>
       ) : null}
 
+      <Modal visible={routeMapOpen} animationType="slide" onRequestClose={() => setRouteMapOpen(false)}>
+        {routeMapOpen ? <RouteMapScreen date={selectedDate} onClose={() => setRouteMapOpen(false)} /> : null}
+      </Modal>
       <RouteCalendarModal
         visible={routeCalendarOpen}
 
@@ -3867,6 +3973,9 @@ useEffect(() => {
                 false
               }
             >
+              {activeStop && !isBreakStop(activeStop) ? (
+                <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(activeStop.id)} />
+              ) : null}
               {checklistLoading ? (
                 <View
                   style={

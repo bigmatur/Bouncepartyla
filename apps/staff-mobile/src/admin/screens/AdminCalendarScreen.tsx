@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -9,6 +9,8 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import { loadAdminBookingMarkersFromMobile } from "../../lib/mobileApi";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 
 type CalendarView = "day" | "week" | "month";
 
@@ -106,6 +108,12 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
   const [anchorDate, setAnchorDate] = useState(today);
   const [selectedDate, setSelectedDate] = useState(today);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [markerIconsByBookingId, setMarkerIconsByBookingId] =
+    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const markerLoadVersion = useRef(0);
+  useEffect(() => () => {
+    markerLoadVersion.current += 1;
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
@@ -114,6 +122,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
 
   const load = useCallback(async () => {
     setError("");
+    const markerVersion = ++markerLoadVersion.current;
     const result = await supabase
       .from("bookings")
       .select(`
@@ -133,8 +142,26 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
       .order("event_date", { ascending: true })
       .order("event_start_time", { ascending: true });
 
+    if (markerVersion !== markerLoadVersion.current) return;
     if (result.error) throw new Error(result.error.message);
-    setBookings((result.data || []) as Booking[]);
+    const rows = (result.data || []) as Booking[];
+    setBookings(rows);
+    setMarkerIconsByBookingId(new Map());
+
+    if (!rows.length) return;
+    const visibleIds = new Set(rows.map(row => row.id));
+    void loadAdminBookingMarkersFromMobile([...visibleIds]).then(markerRows => {
+      if (markerVersion !== markerLoadVersion.current) return;
+      const resolved = new Map<string, MobileBookingMarkerIcon[]>();
+      for (const row of markerRows) {
+        if (visibleIds.has(row.id)) {
+          resolved.set(row.id, normalizeBookingMarkerIcons(row.markerIcons));
+        }
+      }
+      setMarkerIconsByBookingId(resolved);
+    }).catch(() => {
+      // Keep the existing calendar usable without marker data.
+    });
   }, [range.end, range.start]);
 
   useEffect(() => {
@@ -151,6 +178,20 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
     });
     return grouped;
   }, [bookings]);
+
+  const markerIconsByDate = useMemo(() => {
+    const result = new Map<string, MobileBookingMarkerIcon[]>();
+    for (const [date, dayBookings] of bookingsByDate) {
+      const unique = new Map<string, MobileBookingMarkerIcon>();
+      for (const booking of dayBookings) {
+        for (const icon of markerIconsByBookingId.get(booking.id) || []) {
+          if (!unique.has(icon.id)) unique.set(icon.id, icon);
+        }
+      }
+      result.set(date, Array.from(unique.values()));
+    }
+    return result;
+  }, [bookingsByDate, markerIconsByBookingId]);
 
   const selectedBookings = bookingsByDate.get(selectedDate) || [];
   const selectedRevenue = selectedBookings.reduce((sum, booking) => sum + Number(booking.total_amount || 0), 0);
@@ -241,6 +282,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
                 {view === "month" ? parseDate(date).getDate() : `${DAY_LABELS[parseDate(date).getDay()]}\n${parseDate(date).getDate()}`}
               </Text>
               {count ? <Text style={[styles.dayCount, date === selectedDate ? styles.dayCountSelected : null]}>{count}</Text> : null}
+              <MobileBookingMarkerIcons icons={markerIconsByDate.get(date)} size={16} maxItems={1} />
             </Pressable>
           );
         })}
@@ -273,6 +315,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
               <Text style={styles.customer}>{customer}</Text>
               <Text style={styles.bookingNumber}>#{booking.booking_number || booking.id.slice(0, 8)}</Text>
               <Text style={styles.product} numberOfLines={2}>{products || "No products"}</Text>
+              <MobileBookingMarkerIcons icons={markerIconsByBookingId.get(booking.id)} size={20} />
               <Text style={styles.city}>{booking.setup_city || "City not set"} · {String(booking.status || "").replace(/_/g, " ")}</Text>
             </View>
             <Text style={styles.openChevron}>›</Text>
@@ -306,8 +349,8 @@ const styles = StyleSheet.create({
   weekGrid: { flexDirection: "row", gap: 5, marginBottom: 15 },
   monthGrid: { flexDirection: "row", flexWrap: "wrap", marginBottom: 15 },
   weekday: { color: "#81766a", fontSize: 9, fontWeight: "900", paddingBottom: 6, textAlign: "center", width: "14.2857%" },
-  weekDay: { alignItems: "center", backgroundColor: "#ffffff", borderRadius: 13, flex: 1, minHeight: 58, paddingTop: 8 },
-  monthDay: { alignItems: "center", borderRadius: 12, minHeight: 47, paddingTop: 6, width: "14.2857%" },
+  weekDay: { alignItems: "center", backgroundColor: "#ffffff", borderRadius: 13, flex: 1, minHeight: 78, paddingTop: 8 },
+  monthDay: { alignItems: "center", borderRadius: 12, minHeight: 66, paddingTop: 6, width: "14.2857%" },
   daySelected: { backgroundColor: "#23313f" },
   dayToday: { borderColor: "#d6a24a", borderWidth: 1 },
   dayNumber: { color: "#23313f", fontSize: 11, fontWeight: "900", textAlign: "center" },

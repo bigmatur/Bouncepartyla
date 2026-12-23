@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 
 import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerIcon, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -105,6 +106,43 @@ async function getBookings(request: Request) {
   const eventDate = String(searchParams.get("eventDate") || "").trim();
   const bookingId = String(searchParams.get("bookingId") || "").trim();
 
+  // Optional marker-only mode: no booking financial or customer data returned.
+  // Same authenticated staff/bookings.view boundary as the existing list.
+  if (searchParams.has("markerBookingIds")) {
+    const raw = String(searchParams.get("markerBookingIds") || "").split(",");
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (bookingId || eventDate || raw.length > 50 || raw.some(id => !uuid.test(id))) {
+      return NextResponse.json(
+        { success: false, error: "Invalid marker booking IDs." },
+        { status: 400 },
+      );
+    }
+    const ids = Array.from(new Set(raw.map(id => id.toLowerCase())));
+    try {
+      const inputs = await auth.service
+        .from("bookings")
+        .select("id, venue_type, generator_required, booking_modifiers(modifier_group_option_id)")
+        .in("id", ids);
+      if (inputs.error) throw new Error("Marker input lookup failed");
+
+      const rows = (inputs.data || []) as BookingMarkerInput[];
+      const resolved = await loadBookingMarkerIcons(auth.service, rows);
+      return NextResponse.json({
+        success: true,
+        data: {
+          bookings: rows.map(row => ({
+            id: row.id,
+            markerIcons: resolved.byBookingId.get(row.id) || [],
+          })),
+        },
+      });
+    } catch {
+      console.warn("[booking-marker-icons] mobile marker-only lookup unavailable");
+      return NextResponse.json({ success: true, data: { bookings: [] } });
+    }
+  }
+
+
   let query = auth.service
     .from("bookings")
     .select(`
@@ -165,7 +203,38 @@ async function getBookings(request: Request) {
     return NextResponse.json({ success: false, error: result.error.message }, { status: 400 });
   }
 
-  const bookings = (result.data || []).map((row: any) => sanitizeBooking(row, auth.access));
+  const rows = result.data || [];
+  let markerIconsByBookingId = new Map<string, BookingMarkerIcon[]>();
+
+  if (rows.length > 0) {
+    try {
+      // Enrich only bookings already returned by the existing authorized query.
+      // Keep this separate so an unavailable marker schema cannot break the list.
+      const ids = [...new Set(rows.map(row => row.id))];
+      const markerInputs: BookingMarkerInput[] = [];
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const markerResult = await auth.service
+          .from("bookings")
+          .select("id, venue_type, generator_required, booking_modifiers(modifier_group_option_id)")
+          .in("id", ids.slice(offset, offset + 100));
+
+        if (markerResult.error) throw new Error("Marker input lookup failed");
+        for (const row of markerResult.data || []) {
+          markerInputs.push(row as BookingMarkerInput);
+        }
+      }
+
+      const resolved = await loadBookingMarkerIcons(auth.service, markerInputs);
+      markerIconsByBookingId = resolved.byBookingId;
+    } catch {
+      console.warn("[booking-marker-icons] mobile booking markers unavailable");
+    }
+  }
+
+  const bookings = rows.map((row: any) => ({
+    ...sanitizeBooking(row, auth.access),
+    markerIcons: markerIconsByBookingId.get(row.id) || [],
+  }));
 
   return NextResponse.json({
     success: true,

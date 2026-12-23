@@ -1,6 +1,12 @@
+import { SYSTEM_MARKER_SOURCES } from "@/lib/catalog/system-marker-source";
+import { systemMarkerSourceAvailable } from "@/lib/catalog/modifier-system-marker";
 import { createClient } from "@/lib/supabase/server";
 import ModifierGroupSelectionFields from "./ModifierGroupSelectionFields";
 import SafePhotoUploadForm from "@/components/admin/SafePhotoUploadForm";
+import MarkerIconField from "./MarkerIconField";
+import CustomTextSettingsField from "./CustomTextSettingsField";
+import { customTextSettingsAvailable } from "@/lib/catalog/modifier-custom-text";
+import { loadMarkerIconChoices } from "@/lib/catalog/modifier-marker-icons";
 import {
   connectProductToGroupAction,
   createModifierGroupOptionAction,
@@ -178,6 +184,9 @@ export default async function ModifierGroupDetailPage({
 
   const group = groupResult.data;
   const options = optionsResult.data || [];
+  const markerIcons = await loadMarkerIconChoices(supabase);
+  const systemMarkerAvailable = await systemMarkerSourceAvailable(supabase, id);
+  const customTextAvailable = await customTextSettingsAvailable(supabase, id);
   const inventoryItems = (inventoryItemsResult.data || []).filter(
     (item: any) => item.active !== false
   );
@@ -207,6 +216,11 @@ export default async function ModifierGroupDetailPage({
 
   return (
     <div className="space-y-6">
+      {!markerIcons.available && (
+        <p className="rounded-2xl border border-[#eee5d9] bg-[#fcfaf7] p-3 text-sm text-[#6c6258]">
+          Icon Library is unavailable. Existing icon assignments will not be changed.
+        </p>
+      )}
       <section className="overflow-hidden rounded-[30px] border border-black/5 bg-white shadow-[0_10px_35px_rgba(0,0,0,0.035)]">
         <div className="grid gap-0 xl:grid-cols-[1fr_360px]">
           <div className="p-6">
@@ -508,6 +522,23 @@ export default async function ModifierGroupDetailPage({
                 </Field>
               </div>
 
+              {customTextAvailable && <CustomTextSettingsField />}
+
+              {systemMarkerAvailable && (
+                <Field label="System marker source (optional)">
+                  <Select name="systemMarkerSource" defaultValue="">
+                    <option value="">None</option>
+                    {SYSTEM_MARKER_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </Select>
+                </Field>
+              )}
+
+              {markerIcons.available && (
+                <MarkerIconField
+                  choices={markerIcons.choices}
+                />
+              )}
+
               <div className="grid gap-4 md:grid-cols-[220px_1fr]">
                 <Field label="Marker color (optional)">
                   <Input
@@ -706,6 +737,36 @@ export default async function ModifierGroupDetailPage({
                             />
                           </Field>
                         </div>
+
+                        {customTextAvailable && (
+                          <CustomTextSettingsField
+                            key={String(option.id) + ":" + String(option.updated_at || "")}
+                            settings={{
+                              custom_text_enabled: option.custom_text_enabled === true,
+                              custom_text_required: option.custom_text_required === true,
+                              custom_text_label: option.custom_text_label ?? null,
+                              custom_text_placeholder: option.custom_text_placeholder ?? null,
+                              custom_text_max_length: option.custom_text_max_length ?? 250,
+                            }}
+                          />
+                        )}
+
+                        {systemMarkerAvailable && (
+                          <Field label="System marker source (optional)">
+                            <Select name="systemMarkerSource" key={String(option.id) + ":" + String(option.system_marker_source || "")} defaultValue={option.system_marker_source || ""}>
+                              <option value="">None</option>
+                              {SYSTEM_MARKER_SOURCES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                            </Select>
+                          </Field>
+                        )}
+
+                        {markerIcons.available && (
+                          <MarkerIconField
+                            key={String(option.id) + ":" + String(option.marker_icon_id || "")}
+                            choices={markerIcons.choices}
+                            currentId={option.marker_icon_id || null}
+                          />
+                        )}
 
                         <div className="grid gap-4 md:grid-cols-[220px_1fr]">
                           <Field label="Marker color (optional)">

@@ -262,7 +262,7 @@ function ProductCard({ item, selected, onPress }: { item: MobileQuickAvailabilit
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f5f1e8" },
-  content: { paddingHorizontal: 16, paddingTop: 58, paddingBottom: 180 },
+  content: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 180 },
   eyebrow: { color: "#b88645", fontSize: 11, fontWeight: "900", letterSpacing: 1.7 },
   title: { color: "#23313f", fontSize: 32, fontWeight: "900", marginTop: 5 },
   subtitle: { color: "#81766a", fontSize: 13, lineHeight: 18, marginTop: 3 },

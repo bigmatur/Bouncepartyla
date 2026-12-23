@@ -30,6 +30,7 @@ function loadRoute(relativePath, options = {}) {
     },
   };
   const modules = {
+    "@/lib/booking/booking-marker-icons": { loadBookingMarkerIcons: async () => ({ byBookingId: new Map() }) },
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@supabase/supabase-js": { createClient: () => ({ auth: { getUser: async () => ({ data: { user: {} }, error: null }) } }) },
     "@/lib/auth/access": {

@@ -125,6 +125,13 @@ export default async function CatalogPage({
               </a>
 
               <a
+                href="/admin/catalog/icon-library"
+                className="rounded-full border border-[#d8cec0] bg-white px-5 py-3 text-sm font-semibold text-[#2b2a28] transition hover:bg-[#faf8f5]"
+              >
+                Icon Library
+              </a>
+
+              <a
                 href="/admin/catalog/inventory-links"
                 className="rounded-full border border-[#d8cec0] bg-white px-5 py-3 text-sm font-semibold text-[#2b2a28] transition hover:bg-[#faf8f5]"
               >

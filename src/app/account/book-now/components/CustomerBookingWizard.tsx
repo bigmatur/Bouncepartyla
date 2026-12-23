@@ -54,6 +54,11 @@ type ModifierOption = {
   trackInventory: boolean;
   active: boolean;
   sortOrder: number;
+  customTextEnabled?: boolean;
+  customTextRequired?: boolean;
+  customTextLabel?: string | null;
+  customTextPlaceholder?: string | null;
+  customTextMaxLength?: number;
 };
 
 type ModifierGroup = {
@@ -146,6 +151,10 @@ type SelectedModifierRow = {
   inventoryItemId?: string | null;
   inventoryQuantity: number;
   trackInventory: boolean;
+  customTextEnabled: boolean;
+  customTextRequired: boolean;
+  customTextLabel: string;
+  customTextMaxLength: number;
 };
 
 type WorkingHourRow = {
@@ -546,6 +555,7 @@ export default function NewBookingWizard({
   const [selectedModifierQuantities, setSelectedModifierQuantities] = useState<
     Record<string, Record<string, number>>
   >({});
+  const [customTexts, setCustomTexts] = useState<Record<string, string>>({});
   const [optionGroupIndexByProduct, setOptionGroupIndexByProduct] = useState<
     Record<string, number>
   >({});
@@ -900,6 +910,10 @@ export default function NewBookingWizard({
             inventoryItemId: option.inventoryItemId,
             inventoryQuantity: Number(option.inventoryQuantity || 1),
             trackInventory: option.trackInventory !== false,
+            customTextEnabled: option.customTextEnabled === true,
+            customTextRequired: option.customTextRequired === true,
+            customTextLabel: option.customTextLabel || "Additional details",
+            customTextMaxLength: option.customTextMaxLength ?? 250,
           });
         }
       }
@@ -912,6 +926,22 @@ export default function NewBookingWizard({
     selectedModifierOptions,
     selectedModifierQuantities,
   ]);
+
+  // Never submit or retain text for removed/disabled selections.
+  useEffect(() => {
+    const active = new Set(selectedModifierRows.filter(row => row.customTextEnabled)
+      .map(row => row.productId + ":" + row.optionId));
+    setCustomTexts(current => {
+      const next = Object.fromEntries(Object.entries(current).filter(([key]) => active.has(key)));
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
+    });
+  }, [selectedModifierRows]);
+
+  const invalidCustomTextRows = selectedModifierRows.filter(row => {
+    if (!row.customTextEnabled) return false;
+    const value = (customTexts[row.productId + ":" + row.optionId] || "").trim();
+    return (row.customTextRequired && !value) || Array.from(value).length > row.customTextMaxLength;
+  });
 
   const modifiersSubtotal = selectedModifierRows.reduce((sum, row) => {
     const selectedProduct = selectedProducts.find(
@@ -2135,6 +2165,7 @@ export default function NewBookingWizard({
     uncheckedSelectedProducts.length === 0 &&
     !selectedProductsAreChecking &&
     missingRequiredModifierGroups.length === 0 &&
+    invalidCustomTextRows.length === 0 &&
     pricingReady;
 
   const signatureLabel = contractSettings.signature_label || "Client signature";
@@ -2667,7 +2698,8 @@ export default function NewBookingWizard({
     4: Boolean(
       selectedProducts.length > 0 &&
       missingRequiredModifierGroups.length === 0 &&
-      unavailableSelectedModifierRows.length === 0,
+      unavailableSelectedModifierRows.length === 0 &&
+      invalidCustomTextRows.length === 0,
     ),
     5: canCreateBooking,
   };
@@ -2814,6 +2846,10 @@ export default function NewBookingWizard({
             name={`modifierOptionName_${index}`}
             value={item.optionName}
           />
+          {item.customTextEnabled && (
+            <input type="hidden" name={`modifierCustomText_${index}`}
+              value={customTexts[item.productId + ":" + item.optionId] || ""} />
+          )}
           <input
             type="hidden"
             name={`modifierPriceDelta_${index}`}
@@ -3886,7 +3922,9 @@ export default function NewBookingWizard({
                           const canMoveNext =
                             (currentGroup.required === false ||
                               selectedOptionIds.length > 0) &&
-                            selectedUnavailableOptionIds.length === 0;
+                            selectedUnavailableOptionIds.length === 0 &&
+                            !invalidCustomTextRows.some(row =>
+                              row.productId === selectedProduct.productId && row.groupId === currentGroup.id);
                           const atLastGroup =
                             currentGroupIndex >= groups.length - 1;
 
@@ -4236,6 +4274,35 @@ export default function NewBookingWizard({
                                     )}
                                   </div>
 
+                                  {currentGroup.options.filter(option =>
+                                    option.active !== false && option.customTextEnabled && selectedOptionIds.includes(option.id)
+                                  ).map(option => {
+                                    const textKey = selectedProduct.productId + ":" + option.id;
+                                    const value = customTexts[textKey] || "";
+                                    const max = option.customTextMaxLength ?? 250;
+                                    return (
+                                      <label key={textKey} className="mt-4 block rounded-2xl border border-[#eee5d9] bg-[#fcfaf7] p-3">
+                                        <span className="block text-sm font-semibold text-[#23313f]">
+                                          {option.name}: {option.customTextLabel || "Additional details"}
+                                          {option.customTextRequired ? " *" : " (optional)"}
+                                        </span>
+                                        <textarea
+                                          rows={3}
+                                          value={value}
+                                          aria-required={option.customTextRequired === true}
+                                          maxLength={max * 2}
+                                          placeholder={option.customTextPlaceholder || ""}
+                                          onChange={event => {
+                                            const text = Array.from(event.target.value).slice(0, max).join("");
+                                            setCustomTexts(current => ({ ...current, [textKey]: text }));
+                                          }}
+                                          className="mt-2 w-full rounded-xl border border-[#d8cec0] bg-white px-3 py-2 text-sm"
+                                        />
+                                        <span className="text-xs text-[#6c6258]">{Array.from(value).length} / {max}</span>
+                                      </label>
+                                    );
+                                  })}
+
                                   <div
                                     className="sticky bottom-0 left-0 right-0 z-30 -mx-3 mt-4 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-[#eee5d9] bg-white/95 px-3 pt-3 shadow-[0_-8px_22px_rgba(0,0,0,0.06)] backdrop-blur sm:static sm:mx-0 sm:mt-5 sm:flex sm:flex-wrap sm:bg-transparent sm:px-0 sm:pt-4 sm:shadow-none"
                                     style={{
@@ -4435,6 +4502,9 @@ export default function NewBookingWizard({
                           >
                             <div className="text-[#6c6258]">
                               ↳ {row.groupName}: {row.optionName}
+                              {row.customTextEnabled && customTexts[row.productId + ":" + row.optionId]?.trim() && (
+                                <div className="mt-1 whitespace-pre-wrap break-words">{customTexts[row.productId + ":" + row.optionId].trim()}</div>
+                              )}
                             </div>
                             <div className="font-semibold text-[#1f1e1b]">
                               {row.priceDelta > 0
@@ -4572,6 +4642,15 @@ export default function NewBookingWizard({
                     ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {invalidCustomTextRows.length > 0 && (
+              <div role="alert" className="rounded-2xl bg-red-50 p-3 text-sm text-red-700">
+                Return to Options and complete the text for:
+                {invalidCustomTextRows.map(row => (
+                  <div key={row.productId + ":" + row.optionId}>{getProduct(row.productId)?.name}: {row.optionName}</div>
+                ))}
               </div>
             )}
 

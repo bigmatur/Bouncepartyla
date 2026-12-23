@@ -1,3 +1,5 @@
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+
 export type BookingRecord = {
   id: string;
   booking_number: string | null;
@@ -202,6 +204,7 @@ export type BookingDetails = {
   booking: BookingRecord;
   items: BookingItem[];
   modifiers: BookingModifier[];
+  custom_option_details?: OperationalOptionDetail[];
   contract: BookingContract | null;
   payments: BookingPayment[];
   photos: BookingPhoto[];

@@ -1,6 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import NetInfo from "@react-native-community/netinfo";
+import * as Crypto from "expo-crypto";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   Image,
   Linking,
@@ -15,9 +19,23 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import { loadBookingOptionDetails, type BookingOptionDetailResult } from "../../features/bookings/bookingOptionDetails";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
+import { createMobileReadGeneration } from "../../lib/mobileAdminFreshReads";
+import { createMobileAdminPosCoordinator, refreshAfterTerminalOutcome } from "../../lib/mobileAdminPosCoordinator";
+import { createMobileAdminPosPendingStore } from "../../lib/mobileAdminPosPending";
+import { authEventChangesActor, createMobilePaymentOperationState, financialSnapshotsMatch, isMobilePaymentContextCurrent, type MobileAtomicOutcome, type MobileFinancialSnapshot, type MobilePendingAdminPayment } from "../../lib/mobileAdminPosContract";
 import {
   addBookingPaymentFromMobile,
+  cancelAtomicMobileAdminPosPayment,
+  checkAtomicMobileAdminPosPayment,
+  executeAtomicMobileAdminPosPayment,
+  getMobileAdminPosActorId,
+  getMobileAdminPosEnvironmentKey,
+  loadFreshAdminBookingFinancialSnapshotFromMobile,
+  loadAdminBookingPaymentsFromMobile,
   cancelBookingFromMobile,
+  loadAdminBookingsFromMobile,
   loadBookingDiscountSettingsFromMobile,
   loadBookingPaymentSettingsFromMobile,
   setBookingArchivedFromMobile,
@@ -49,6 +67,7 @@ type BookingItem = {
 
 type MobileAdminBooking = {
   id: string;
+  markerIcons?: MobileBookingMarkerIcon[];
   booking_number?: string | null;
   status?: string | null;
   event_date?: string | null;
@@ -224,8 +243,23 @@ export function AdminBookingsScreen({
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
   const today = useMemo(localDateISO, []);
   const [bookings, setBookings] = useState<MobileAdminBooking[]>([]);
+  const [markerIconsByBookingId, setMarkerIconsByBookingId] =
+    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const markerLoadVersion = useRef(0);
+
+  useEffect(() => () => {
+    markerLoadVersion.current += 1;
+  }, []);
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
+  const selectedBookingWithMarkers = useMemo(
+    () => selectedBooking ? {
+      ...selectedBooking,
+      markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [],
+    } : null,
+    [selectedBooking, markerIconsByBookingId],
+  );
+  const bookingListReadsRef = useRef(createMobileReadGeneration());
   const [filter, setFilter] = useState<BookingFilter>("active");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -233,7 +267,9 @@ export function AdminBookingsScreen({
   const [error, setError] = useState("");
 
   const loadBookings = useCallback(async () => {
+    const read = bookingListReadsRef.current.begin();
     setError("");
+    const markerVersion = ++markerLoadVersion.current;
 
     const result = await supabase
       .from("bookings")
@@ -286,7 +322,28 @@ export function AdminBookingsScreen({
       throw new Error(result.error.message);
     }
 
-    setBookings((result.data || []) as MobileAdminBooking[]);
+    if (!bookingListReadsRef.current.isCurrent(read) || markerVersion !== markerLoadVersion.current) return;
+
+    const rows = (result.data || []) as MobileAdminBooking[];
+    setBookings(rows);
+    setMarkerIconsByBookingId(new Map());
+
+    // Markers are optional enrichment only. Do not replace RLS-scoped booking
+    // rows, payment fields, or other existing data with this API response.
+    if (!rows.length) return;
+    const visibleIds = new Set(rows.map(row => row.id));
+    void loadAdminBookingsFromMobile().then(markerResult => {
+      if (!bookingListReadsRef.current.isCurrent(read) || markerVersion !== markerLoadVersion.current || !markerResult.success) return;
+      const resolved = new Map<string, MobileBookingMarkerIcon[]>();
+      for (const row of markerResult.data.bookings || []) {
+        if (row && visibleIds.has(row.id)) {
+          resolved.set(row.id, normalizeBookingMarkerIcons(row.markerIcons));
+        }
+      }
+      setMarkerIconsByBookingId(resolved);
+    }).catch(() => {
+      // The main bookings list remains usable if marker enrichment fails.
+    });
   }, []);
 
   useEffect(() => {
@@ -506,7 +563,7 @@ export function AdminBookingsScreen({
             {filteredBookings.map((booking) => (
               <BookingRow
                 key={booking.id}
-                booking={booking}
+                booking={{ ...booking, markerIcons: markerIconsByBookingId.get(booking.id) || [] }}
                 showFinancials={can("bookings.view_financials")}
                 onPress={() => setSelectedBooking(booking)}
               />
@@ -516,11 +573,12 @@ export function AdminBookingsScreen({
       </ScrollView>
 
       <BookingDetailsModal
-        booking={selectedBooking}
+        booking={selectedBookingWithMarkers}
         grantedPermissions={grantedPermissions}
         onClose={() => setSelectedBooking(null)}
         onBookingChanged={(nextBooking) => {
-          setSelectedBooking(nextBooking);
+          bookingListReadsRef.current.invalidate();
+          setSelectedBooking((current) => current && current.id === nextBooking.id ? nextBooking : current);
           setBookings((current) =>
             current.map((item) =>
               item.id === nextBooking.id ? nextBooking : item,
@@ -605,6 +663,7 @@ function BookingRow({
         <Text style={styles.productTitle} numberOfLines={1}>
           {productSummary(booking)}
         </Text>
+          <MobileBookingMarkerIcons icons={booking.markerIcons} size={20} maxItems={6} />
 
         <Text style={styles.customerText} numberOfLines={1}>
           {customer?.full_name || "Customer"}
@@ -684,12 +743,31 @@ function BookingDetailsModal({
   onClose: () => void;
   onBookingChanged: (booking: MobileAdminBooking) => void;
 }) {
+  const [optionDetailsState, setOptionDetailsState] = useState<{
+    bookingId: string;
+    result: BookingOptionDetailResult;
+  } | null>(null);
+  const optionDetailsAllowed = grantedPermissions.includes("bookings.view");
+
+  useEffect(() => {
+    let active = true;
+    const bookingId = booking?.id;
+    setOptionDetailsState(null);
+    if (bookingId && optionDetailsAllowed) {
+      void loadBookingOptionDetails(supabase, bookingId).then(result => {
+        if (active) setOptionDetailsState({ bookingId, result });
+      });
+    }
+    return () => { active = false; };
+  }, [booking?.id, optionDetailsAllowed]);
+
   const [savingArchive, setSavingArchive] = useState(false);
   const [savingCancel, setSavingCancel] = useState(false);
   const [cancellationReason, setCancellationReason] = useState("");
   const [payments, setPayments] = useState<MobilePayment[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [paymentsError, setPaymentsError] = useState("");
+  const historyReadsRef = useRef(createMobileReadGeneration());
   const [paymentEditorOpen, setPaymentEditorOpen] = useState(false);
   const [paymentSettings, setPaymentSettings] =
     useState<MobileBookingPaymentSettings | null>(null);
@@ -699,6 +777,38 @@ function BookingDetailsModal({
   const [paymentMethod, setPaymentMethod] = useState("");
   const [paymentNote, setPaymentNote] = useState("");
   const [savingPayment, setSavingPayment] = useState(false);
+  const [actorId, setActorId] = useState<string | null>(null);
+  const [financialSnapshot, setFinancialSnapshot] = useState<MobileFinancialSnapshot | null>(null);
+  const [editorSnapshot, setEditorSnapshot] = useState<MobileFinancialSnapshot | null>(null);
+  const [pendingPayment, setPendingPayment] = useState<MobilePendingAdminPayment | null>(null);
+  const [pendingStorageReady, setPendingStorageReady] = useState(false);
+  const [pendingError, setPendingError] = useState("");
+  const [pendingInfo, setPendingInfo] = useState("");
+  const [pendingBusy, setPendingBusy] = useState(false);
+  const operationsRef = useRef(createMobilePaymentOperationState(booking?.id || null));
+  const snapshotReadsRef = useRef(createMobileReadGeneration());
+  const actorRef = useRef<string | null>(null);
+  const bookingRef = useRef<string | null>(booking?.id || null);
+  const mountedRef = useRef(false);
+  const authEventSeenRef = useRef(false);
+  const checkPendingStatusRef = useRef<() => void>(() => undefined);
+  const recoveryAttemptRef = useRef("");
+  operationsRef.current.updateBooking(booking?.id || null);
+  bookingRef.current = booking?.id || null;
+  const pendingStore = useMemo(() => createMobileAdminPosPendingStore(AsyncStorage, getMobileAdminPosEnvironmentKey()), []);
+  const coordinator = useMemo(() => {
+    const assertCurrent = async (pending: MobilePendingAdminPayment, actor: string) => {
+      const epoch = operationsRef.current.epoch;
+      if (pending.actorId !== actor || bookingRef.current !== pending.bookingId || actorRef.current !== actor) throw new Error("The active account or booking changed.");
+      const current = await getMobileAdminPosActorId();
+      if (current !== actor || actorRef.current !== actor || bookingRef.current !== pending.bookingId || operationsRef.current.epoch !== epoch || !mountedRef.current) throw new Error("The active account or booking changed. No recovery request was sent.");
+    };
+    return createMobileAdminPosCoordinator(pendingStore, {
+      execute: async (pending, actor) => { await assertCurrent(pending, actor); const result = await executeAtomicMobileAdminPosPayment(pending, actor); if (!result.success) throw new Error(result.error); return result.data; },
+      status: async (pending, actor) => { await assertCurrent(pending, actor); const result = await checkAtomicMobileAdminPosPayment(pending, actor); if (!result.success) throw new Error(result.error); return result.data; },
+      cancel: async (pending, actor) => { await assertCurrent(pending, actor); const result = await cancelAtomicMobileAdminPosPayment(pending, actor, "cancelled_in_mobile_pos_recovery_ui"); if (!result.success) throw new Error(result.error); return result.data; },
+    });
+  }, [pendingStore]);
 
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
   const [discountSettings, setDiscountSettings] =
@@ -710,10 +820,70 @@ function BookingDetailsModal({
   const [savingDiscount, setSavingDiscount] = useState(false);
 
   useEffect(() => {
+    mountedRef.current = true;
+    let active = true;
+    void getMobileAdminPosActorId().then(id => {
+      if (active && !authEventSeenRef.current) { actorRef.current = id; setActorId(id); }
+    }).catch(error => { if (active) setPendingError(error instanceof Error ? error.message : "Sign in to restore pending payments."); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      authEventSeenRef.current = true;
+      const next = session?.user.id || null;
+      if (!authEventChangesActor(actorRef.current, next)) return;
+      actorRef.current = next;
+      operationsRef.current.invalidate();
+      setActorId(next); setPendingPayment(null); setPendingStorageReady(false);
+      setFinancialSnapshot(null); setEditorSnapshot(null); setPaymentEditorOpen(false);
+      setPayments([]); setPaymentsError(""); setPaymentsLoading(false);
+      setPaymentSettings(null); setPaymentSettingsLoading(false); setPaymentSettingsError("");
+      setPaymentAmount(""); setPaymentMethod(""); setPaymentNote("");
+      setSavingPayment(false); setPendingBusy(false); setPendingError(""); setPendingInfo("");
+      recoveryAttemptRef.current = "";
+    });
+    return () => { active = false; mountedRef.current = false; subscription.unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPendingStorageReady(false); setPendingPayment(null); setPendingError(""); setPendingInfo("");
+    if (actorId && booking?.id) void coordinator.getActive(actorId).then(pending => {
+      if (active) { setPendingPayment(pending); setPendingStorageReady(true); }
+    }).catch(error => { if (active) setPendingError(error instanceof Error ? error.message : "Pending payment storage is unavailable."); });
+    return () => { active = false; };
+  }, [actorId, booking?.id, coordinator]);
+
+  useEffect(() => {
+    if (!actorId || !booking?.id) return;
+    let active = true;
+    const epoch = operationsRef.current.epoch;
+    const read = snapshotReadsRef.current.begin();
+    void loadFreshAdminBookingFinancialSnapshotFromMobile(booking.id, actorId).then(result => {
+      if (!active || !mountedRef.current || actorRef.current !== actorId || bookingRef.current !== booking.id || operationsRef.current.epoch !== epoch || !snapshotReadsRef.current.isCurrent(read)) return;
+      if (result.success) setFinancialSnapshot(result.data);
+      else { setFinancialSnapshot(null); setPendingError(result.error); }
+    }).catch(error => {
+      if (!active || !mountedRef.current || actorRef.current !== actorId || bookingRef.current !== booking.id || operationsRef.current.epoch !== epoch || !snapshotReadsRef.current.isCurrent(read)) return;
+      setFinancialSnapshot(null); setPendingError(error instanceof Error ? error.message : "Could not load booking financial state.");
+    });
+    return () => { active = false; };
+  }, [actorId, booking?.id]);
+
+  useEffect(() => {
+    if (!actorId || !booking || !pendingStorageReady || !pendingPayment || pendingPayment.bookingId !== booking.id) return;
+    const key = `${actorId}:${booking.id}:${pendingPayment.payload.requestId}`;
+    if (recoveryAttemptRef.current !== key) { recoveryAttemptRef.current = key; checkPendingStatusRef.current(); }
+  }, [actorId, booking?.id, pendingPayment, pendingStorageReady]);
+
+  useEffect(() => {
+    const app = AppState.addEventListener("change", state => { if (state === "active") checkPendingStatusRef.current(); });
+    const network = NetInfo.addEventListener(state => { if (state.isConnected && state.isInternetReachable !== false) checkPendingStatusRef.current(); });
+    return () => { app.remove(); network(); };
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const bookingId = booking?.id;
 
-    if (!bookingId) {
+    if (!bookingId || !actorId) {
       setPayments([]);
       setPaymentsError("");
       setPaymentsLoading(false);
@@ -724,22 +894,20 @@ function BookingDetailsModal({
     }
 
     const loadPayments = async () => {
+      const readEpoch = operationsRef.current.epoch;
+      const read = historyReadsRef.current.begin();
       setPaymentsLoading(true);
       setPaymentsError("");
 
-      const result = await supabase
-        .from("payments")
-        .select("id, amount, method, status, paid_at, created_at")
-        .eq("booking_id", bookingId)
-        .order("created_at", { ascending: false });
+      const result = await loadAdminBookingPaymentsFromMobile(bookingId, actorId);
 
-      if (!active) return;
+      if (!active || !mountedRef.current || actorRef.current !== actorId || bookingRef.current !== bookingId || operationsRef.current.epoch !== readEpoch || !historyReadsRef.current.isCurrent(read)) return;
 
-      if (result.error) {
+      if (!result.success || !result.data) {
         setPayments([]);
-        setPaymentsError(result.error.message);
+        setPaymentsError(result.error || "Could not load payments.");
       } else {
-        setPayments((result.data || []) as MobilePayment[]);
+        setPayments((result.data.payments || []) as MobilePayment[]);
       }
 
       setPaymentsLoading(false);
@@ -750,7 +918,7 @@ function BookingDetailsModal({
     return () => {
       active = false;
     };
-  }, [booking?.id]);
+  }, [actorId, booking?.id]);
 
   useEffect(() => {
     setPaymentEditorOpen(false);
@@ -760,6 +928,10 @@ function BookingDetailsModal({
     setPaymentMethod("");
     setPaymentNote("");
     setSavingPayment(false);
+    setPendingBusy(false);
+    setFinancialSnapshot(null);
+    setEditorSnapshot(null);
+    recoveryAttemptRef.current = "";
 
     setDiscountEditorOpen(false);
     setDiscountSettings(null);
@@ -771,6 +943,11 @@ function BookingDetailsModal({
 
   if (!booking) return null;
 
+  const optionDetails = optionDetailsAllowed && optionDetailsState?.bookingId === booking.id
+    ? optionDetailsState.result : null;
+  const exactItemIds = new Set((booking.booking_items || []).map(item => item.id).filter(Boolean));
+  const unlinkedOptionTexts = (optionDetails?.details || []).filter(row => !exactItemIds.has(row.bookingItemId));
+
   const can = (permission: string) =>
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
   const canViewFinancials = can("bookings.view_financials");
@@ -781,11 +958,85 @@ function BookingDetailsModal({
   const canViewInternalNotes = can("bookings.view_internal_notes");
 
   const customer = firstRelation(booking.customers);
-  const balanceDue = Number(booking.balance_due || 0);
-  const totalPaid = payments.reduce((sum, payment) => {
-    if (String(payment.status || "") !== "paid") return sum;
-    return sum + Number(payment.amount || 0);
-  }, 0);
+  const isContextCurrent = (actor: string, bookingId: string, epoch: number) => isMobilePaymentContextCurrent(
+    { actorId: actor, bookingId, epoch },
+    { actorId: actorRef.current || "", bookingId: bookingRef.current || "", epoch: operationsRef.current.epoch },
+    mountedRef.current,
+  );
+  const refreshFinancialSnapshot = async (actor: string, epoch: number) => {
+    const read = snapshotReadsRef.current.begin();
+    const result = await loadFreshAdminBookingFinancialSnapshotFromMobile(booking.id, actor);
+    if (!result.success) throw new Error(result.error);
+    if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, booking.id, epoch) || !snapshotReadsRef.current.isCurrent(read)) throw new Error("Booking financial refresh was superseded or the account changed.");
+    setFinancialSnapshot(result.data);
+    onBookingChanged({ ...booking, total_amount: result.data.totalAmount, amount_paid: result.data.amountPaid, balance_due: result.data.balanceDue });
+    return result.data;
+  };
+  const refreshPaymentHistory = async (actor: string, epoch: number) => {
+    const read = historyReadsRef.current.begin();
+    const result = await loadAdminBookingPaymentsFromMobile(booking.id, actor);
+    if (!result.success || !result.data) throw new Error(result.error || "Could not refresh payment history.");
+    if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, booking.id, epoch) || !historyReadsRef.current.isCurrent(read)) throw new Error("Payment history refresh was superseded or the account changed.");
+    setPayments(result.data.payments as MobilePayment[]); setPaymentsError(""); setPaymentsLoading(false);
+  };
+  const verifyPendingStorage = async () => {
+    if (!actorId) return;
+    const epoch = operationsRef.current.epoch;
+    try {
+      const current = await coordinator.getActive(actorId);
+      if (!isContextCurrent(actorId, booking.id, epoch)) return;
+      setPendingPayment(current); setPendingStorageReady(true); setPendingError("");
+    } catch (error) {
+      if (!isContextCurrent(actorId, booking.id, epoch)) return;
+      setPendingStorageReady(false); setPendingError(error instanceof Error ? error.message : "Pending payment storage is unavailable.");
+    }
+  };
+  const applyPendingOperation = async (action: "retry" | "status" | "cancel", displayed: MobilePendingAdminPayment | null, showErrors: boolean) => {
+    if (!actorId || !pendingStorageReady || !canCreatePayments || operationsRef.current.isBusy("recovery")) return;
+    const actor = actorId, id = booking.id, epoch = operationsRef.current.epoch;
+    if (!displayed) { if (action === "status") await verifyPendingStorage(); return; }
+    const token = operationsRef.current.begin("recovery");
+    if (!token) return;
+    setPendingBusy(true); setPendingError(""); setPendingInfo("");
+    let confirmed: MobileAtomicOutcome | null = null;
+    try {
+      if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, id, epoch)) throw new Error("The active account or booking changed.");
+      const result = await coordinator.recover(actor, id, action, displayed, () => { if (!isContextCurrent(actor, id, epoch)) throw new Error("This recovery belongs to an inactive booking context."); });
+      if (result.outcome?.terminal && result.outcome.authoritative) confirmed = result.outcome;
+      if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, id, epoch)) return;
+      setPendingPayment(result.pending);
+      if (result.outcome?.terminal && result.error) { setPendingStorageReady(false); setPendingError(result.error); }
+      if (result.outcome?.terminal && result.outcome.authoritative) {
+        setFinancialSnapshot(null);
+        const refreshed = await refreshAfterTerminalOutcome(result.outcome, () => Promise.all([refreshPaymentHistory(actor, epoch), refreshFinancialSnapshot(actor, epoch)]));
+        if (!isContextCurrent(actor, id, epoch)) return;
+        const message = result.outcome.success ? "Payment confirmed by the server." : result.outcome.code === "REQUEST_CANCELLED" ? "Payment request cancelled. No refund was issued." : "Payment rejected because the financial state changed.";
+        const full = [message, refreshed.refreshError ? `Booking refresh failed: ${refreshed.refreshError}` : "", result.error || ""].filter(Boolean).join(" ");
+        setPendingInfo(full); setPaymentEditorOpen(false);
+        if (showErrors) Alert.alert("Server outcome confirmed", full);
+      } else if (result.error) {
+        if (!result.pending) setPendingStorageReady(false);
+        setPendingError(result.error);
+        if (showErrors) Alert.alert("Payment still unresolved", result.error);
+      } else if (result.outcome) setPendingInfo(result.outcome.code === "REQUEST_IN_PROGRESS" ? "The server is still processing this payment." : "No server request record yet. Retry uses the same saved request.");
+    } catch (error) {
+      if (isContextCurrent(actor, id, epoch)) {
+        const message = error instanceof Error ? error.message : "Payment outcome could not be verified.";
+        if (confirmed) setPendingInfo(`Server outcome ${confirmed.code} was confirmed, but local finalization failed: ${message}`);
+        else setPendingError(message);
+      }
+    } finally { if (operationsRef.current.finish("recovery", token) && isContextCurrent(actor, id, epoch)) setPendingBusy(false); }
+  };
+  const checkPendingStatus = () => { void applyPendingOperation("status", pendingPayment, false); };
+  checkPendingStatusRef.current = () => checkPendingStatus();
+  const confirmPendingCancellation = (pending: MobilePendingAdminPayment) => {
+    const displayed = JSON.parse(JSON.stringify(pending)) as MobilePendingAdminPayment;
+    const actor = actorId, id = booking.id, epoch = operationsRef.current.epoch;
+    Alert.alert("Cancel payment request?", "This cancels only the unresolved request. It does not refund or reverse money already received.", [
+      { text: "Keep request", style: "cancel" },
+      { text: "Cancel request", style: "destructive", onPress: () => { if (actor && isContextCurrent(actor, id, epoch)) void applyPendingOperation("cancel", displayed, true); } },
+    ]);
+  };
 
   const openDiscountEditor = async () => {
     if (savingDiscount) return;
@@ -880,6 +1131,18 @@ function BookingDetailsModal({
       total_amount: result.data.totalAmount,
       balance_due: result.data.balanceDue,
     });
+    setFinancialSnapshot(null);
+    if (actorId) {
+      const actor = actorId, id = booking.id, epoch = operationsRef.current.epoch;
+      const read = snapshotReadsRef.current.begin();
+      void loadFreshAdminBookingFinancialSnapshotFromMobile(id, actor).then(fresh => {
+        if (!isContextCurrent(actor, id, epoch) || !snapshotReadsRef.current.isCurrent(read)) return;
+        if (fresh.success) setFinancialSnapshot(fresh.data);
+        else setPendingError(fresh.error);
+      }).catch(error => {
+        if (isContextCurrent(actor, id, epoch) && snapshotReadsRef.current.isCurrent(read)) setPendingError(error instanceof Error ? error.message : "Could not refresh financial state.");
+      });
+    }
 
     setDiscountEditorOpen(false);
     setDiscountPassword("");
@@ -891,10 +1154,24 @@ function BookingDetailsModal({
   };
 
   const openPaymentEditor = async () => {
-    if (savingPayment) return;
+    if (savingPayment || operationsRef.current.isBusy("payment") || !pendingStorageReady || !actorId || !canCreatePayments) return;
+    const actor = actorId, id = booking.id, epoch = operationsRef.current.epoch;
+    try {
+      const active = await coordinator.getActive(actor);
+      if (!isContextCurrent(actor, id, epoch)) return;
+      setPendingPayment(active);
+      if (active) { setPendingError("Resolve the existing payment request before creating another."); return; }
+      const snapshot = await refreshFinancialSnapshot(actor, epoch);
+      if (!isContextCurrent(actor, id, epoch)) return;
+      setEditorSnapshot({ ...snapshot });
+      setPaymentAmount(snapshot.balanceDue.toFixed(2));
+    } catch (error) {
+      if (!isContextCurrent(actor, id, epoch)) return;
+      setPendingError(error instanceof Error ? error.message : "Could not refresh booking financial state.");
+      return;
+    }
 
     setPaymentEditorOpen(true);
-    setPaymentAmount(balanceDue.toFixed(2));
     setPaymentNote("");
     setPaymentSettingsError("");
 
@@ -906,7 +1183,8 @@ function BookingDetailsModal({
     }
 
     setPaymentSettingsLoading(true);
-    const result = await loadBookingPaymentSettingsFromMobile();
+    const result = await loadBookingPaymentSettingsFromMobile(actor);
+    if (!isContextCurrent(actor, id, epoch)) return;
     setPaymentSettingsLoading(false);
 
     if (!result.success || !result.data) {
@@ -924,7 +1202,8 @@ function BookingDetailsModal({
   };
 
   const submitPayment = async () => {
-    if (savingPayment) return;
+    if (savingPayment || operationsRef.current.isBusy("payment") || !pendingStorageReady || !actorId || !canCreatePayments) return;
+    const actor = actorId, id = booking.id, epoch = operationsRef.current.epoch;
 
     const normalizedAmount = Number(
       String(paymentAmount || "").replace(",", "."),
@@ -946,78 +1225,66 @@ function BookingDetailsModal({
       return;
     }
 
-    setSavingPayment(true);
-
-    const result = await addBookingPaymentFromMobile({
-      bookingId: booking.id,
-      amount: normalizedAmount,
-      baseAmount: normalizedAmount,
-      tipAmount: 0,
-      method: paymentMethod,
-      note: paymentNote,
-      discountAmount: Number(booking.discount_amount || 0),
-    });
-
-    setSavingPayment(false);
-
-    if (!result.success || !result.data) {
-      Alert.alert(
-        "Payment not added",
-        result.error || "Could not add payment.",
-      );
-      return;
-    }
-
-    if (result.data.stripeCheckoutUrl) {
-      const url = result.data.stripeCheckoutUrl;
-
-      if (await Linking.canOpenURL(url)) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert(
-          "Stripe checkout",
-          "Could not open the Stripe checkout page.",
-        );
+    const token = operationsRef.current.begin("payment");
+    if (!token) return;
+    setSavingPayment(true); setPendingError(""); setPendingInfo("");
+    let confirmed: MobileAtomicOutcome | null = null;
+    try {
+      if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, id, epoch)) throw new Error("The signed-in account or booking changed.");
+      if (paymentMethod.trim().toLowerCase() === "stripe") {
+        const stripe = await coordinator.runIfNoPending(actor, async () => {
+          if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, id, epoch)) throw new Error("The account or booking changed before Stripe checkout.");
+          const response = await addBookingPaymentFromMobile({ bookingId: id, amount: normalizedAmount, baseAmount: normalizedAmount, tipAmount: 0, method: paymentMethod, note: paymentNote, discountAmount: Number(booking.discount_amount || 0), expectedActorId: actor });
+          if (!response.success || !response.data) throw new Error(response.error || "Could not start Stripe checkout.");
+          return response.data;
+        });
+        if (!isContextCurrent(actor, id, epoch)) return;
+        if (!stripe.started) { setPendingPayment(stripe.pending); throw new Error("Resolve the pending payment before starting Stripe checkout."); }
+        if (stripe.value.stripeCheckoutUrl) {
+          const url = stripe.value.stripeCheckoutUrl;
+          const canOpen = await Linking.canOpenURL(url);
+          if (!isContextCurrent(actor, id, epoch)) return;
+          if (canOpen) await Linking.openURL(url); else Alert.alert("Stripe checkout", "Could not open the Stripe checkout page.");
+        }
+        if (isContextCurrent(actor, id, epoch)) setPaymentEditorOpen(false);
+        return;
       }
-
+      const fresh = await refreshFinancialSnapshot(actor, epoch);
+      if (!isContextCurrent(actor, id, epoch)) return;
+      if (!financialSnapshotsMatch(editorSnapshot, fresh)) {
+        setEditorSnapshot(null); setPaymentEditorOpen(false); setPaymentAmount("");
+        setPendingError("Booking financial values changed. Review the refreshed balance and reopen the payment editor.");
+        return;
+      }
+      const pending: MobilePendingAdminPayment = {
+        version: 1, environmentKey: pendingStore.environmentKey, actorId: actor, bookingId: id, createdAt: new Date().toISOString(),
+        payload: { bookingId: id, requestId: Crypto.randomUUID().toLowerCase(), amount: normalizedAmount, baseAmount: normalizedAmount, tipAmount: 0, method: paymentMethod.trim().toLowerCase(), note: paymentNote.trim(), expectedTotalAmount: fresh.totalAmount, expectedAmountPaid: fresh.amountPaid, expectedBalanceDue: fresh.balanceDue },
+      };
       setPaymentEditorOpen(false);
-      return;
-    }
-
-    const nextBooking: MobileAdminBooking = {
-      ...booking,
-      balance_due: result.data.balanceDue,
-      discount_amount: result.data.discountAmount,
-      tax_amount: result.data.taxAmount,
-      total_amount: result.data.totalAmount,
-    };
-
-    onBookingChanged(nextBooking);
-
-    if (result.data.paymentId) {
-      setPayments((current) => [
-        {
-          id: result.data!.paymentId!,
-          amount: result.data!.amount,
-          method: result.data!.method,
-          status: "paid",
-          paid_at: result.data!.paidAt,
-          created_at: result.data!.paidAt,
-        },
-        ...current.filter(
-          (payment) => payment.id !== result.data!.paymentId,
-        ),
-      ]);
-    }
-
-    setPaymentEditorOpen(false);
-    setPaymentAmount("");
-    setPaymentNote("");
-
-    Alert.alert(
-      "Payment added",
-      `${money(result.data.amount)} was recorded. Remaining balance: ${money(result.data.balanceDue)}.`,
-    );
+      const result = await coordinator.beginIfSnapshotMatches(pending, editorSnapshot, fresh, () => { if (!isContextCurrent(actor, id, epoch)) throw new Error("This payment belongs to an inactive booking context."); });
+      if (result.outcome?.terminal && result.outcome.authoritative) confirmed = result.outcome;
+      if (await getMobileAdminPosActorId() !== actor || !isContextCurrent(actor, id, epoch)) return;
+      setPendingPayment(result.pending);
+      if (result.outcome?.terminal && result.error) { setPendingStorageReady(false); setPendingError(result.error); }
+      if (result.outcome?.terminal && result.outcome.authoritative) {
+        setFinancialSnapshot(null);
+        const refreshed = await refreshAfterTerminalOutcome(result.outcome, () => Promise.all([refreshPaymentHistory(actor, epoch), refreshFinancialSnapshot(actor, epoch)]));
+        if (!isContextCurrent(actor, id, epoch)) return;
+        const message = result.outcome.success ? "Payment confirmed by the server." : `Payment not recorded: ${result.outcome.code}.`;
+        const full = [message, refreshed.refreshError ? `Booking refresh failed: ${refreshed.refreshError}` : "", result.error || ""].filter(Boolean).join(" ");
+        setPendingInfo(full); Alert.alert("Server outcome confirmed", full);
+      } else if (result.error) {
+        try { const current = await coordinator.getActive(actor); if (!isContextCurrent(actor, id, epoch)) return; setPendingPayment(current); setPendingStorageReady(true); }
+        catch (error) { if (!isContextCurrent(actor, id, epoch)) return; setPendingStorageReady(false); setPendingError(error instanceof Error ? error.message : "Pending payment storage is unavailable."); return; }
+        setPendingError(result.error); Alert.alert("Payment not confirmed", result.error);
+      } else if (result.outcome) setPendingInfo(result.outcome.code === "REQUEST_IN_PROGRESS" ? "The server is processing this payment." : "No server request record yet. Retry uses the same saved request.");
+    } catch (error) {
+      if (isContextCurrent(actor, id, epoch)) {
+        const message = error instanceof Error ? error.message : "Payment outcome could not be verified.";
+        if (confirmed) { const full = `Server outcome ${confirmed.code} was confirmed, but local finalization failed: ${message}`; setPendingInfo(full); Alert.alert("Server outcome confirmed", full); }
+        else { setPendingError(message); Alert.alert("Payment not confirmed", message); }
+      }
+    } finally { if (operationsRef.current.finish("payment", token) && isContextCurrent(actor, id, epoch)) setSavingPayment(false); }
   };
 
   const callCustomer = async () => {
@@ -1251,6 +1518,7 @@ function BookingDetailsModal({
               <Text style={styles.detailAddress}>
                 {addressText(booking) || "Address not available"}
               </Text>
+              <MobileBookingMarkerIcons icons={booking.markerIcons} size={28} />
             </View>
 
             <Text style={styles.detailSectionTitle}>Customer</Text>
@@ -1321,12 +1589,33 @@ function BookingDetailsModal({
                           {money(item.subtotal || item.unit_price || 0)}
                         </Text>
                       </View>
+                      {(optionDetails?.details || []).filter(row => Boolean(item.id) && row.bookingItemId === item.id).map(row => (
+                        <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
+                          <Text style={styles.productDetailName}>{row.label}</Text>
+                          <Text style={styles.notesText} selectable>{row.text}</Text>
+                        </View>
+                      ))}
                     </View>
                   );
                 })
               ) : (
                 <Text style={styles.emptyProducts}>No products recorded.</Text>
               )}
+              {unlinkedOptionTexts.length > 0 ? (
+                <View>
+                  <View style={styles.detailDivider} />
+                  <Text style={styles.productDetailName}>Option details without a linked item</Text>
+                  {unlinkedOptionTexts.map(row => (
+                    <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
+                      <Text style={styles.productDetailMeta}>{row.label}</Text>
+                      <Text style={styles.notesText} selectable>{row.text}</Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {optionDetails?.unavailable ? (
+                <Text style={styles.notesText}>Some option details are unavailable.</Text>
+              ) : null}
             </View>
 
             {canViewFinancials ? (
@@ -1487,27 +1776,61 @@ function BookingDetailsModal({
               <View style={styles.detailDivider} />
               <DetailRow label="Tax" value={money(booking.tax_amount)} />
               <View style={styles.detailDivider} />
-              <DetailRow label="Total" value={money(booking.total_amount)} strong />
+              <DetailRow label="Total" value={financialSnapshot ? money(financialSnapshot.totalAmount) : "Unavailable"} strong />
               <View style={styles.detailDivider} />
               <DetailRow
                 label="Balance due"
-                value={money(balanceDue)}
+                value={financialSnapshot ? money(financialSnapshot.balanceDue) : "Unavailable"}
                 strong
-                danger={balanceDue > 0}
+                danger={financialSnapshot !== null && financialSnapshot.balanceDue > 0}
               />
               <View style={styles.detailDivider} />
               <DetailRow
                 label="Paid"
-                value={paymentsLoading ? "Loading..." : money(totalPaid)}
+                value={financialSnapshot ? money(financialSnapshot.amountPaid) : "Unavailable"}
                 strong
               />
+              {!financialSnapshot && actorId && canCreatePayments ? (
+                <Pressable onPress={() => {
+                  const actor = actorId, epoch = operationsRef.current.epoch;
+                  void refreshFinancialSnapshot(actor, epoch).then(() => {
+                    if (isContextCurrent(actor, booking.id, epoch)) setPendingError("");
+                  }).catch(error => {
+                    if (isContextCurrent(actor, booking.id, epoch)) setPendingError(error instanceof Error ? error.message : "Could not refresh financial state.");
+                  });
+                }} style={styles.mobilePaymentRetryButton}>
+                  <Text style={styles.mobilePaymentRetryButtonText}>REFRESH FINANCIALS</Text>
+                </Pressable>
+              ) : null}
 
-              {canViewPayments && balanceDue > 0 ? (
+              {canCreatePayments && pendingError ? (
+                <View style={styles.mobilePaymentErrorBox}>
+                  <Text style={styles.mobilePaymentErrorText}>{pendingError}</Text>
+                  {!pendingStorageReady && actorId ? <Pressable onPress={() => void verifyPendingStorage()} style={styles.mobilePaymentRetryButton}><Text style={styles.mobilePaymentRetryButtonText}>VERIFY PAYMENT STORAGE</Text></Pressable> : null}
+                </View>
+              ) : null}
+              {canCreatePayments && pendingInfo ? <Text style={styles.mobilePaymentHint}>{pendingInfo}</Text> : null}
+              {canCreatePayments && pendingPayment ? (
+                <View style={styles.mobilePaymentEditor}>
+                  <Text style={styles.mobilePaymentEditorTitle}>Payment needs confirmation</Text>
+                  {pendingPayment.bookingId === booking.id ? <>
+                    <Text style={styles.mobilePaymentHint}>{money(pendingPayment.payload.amount)} · {titleCase(pendingPayment.payload.method)} · request {pendingPayment.payload.requestId.slice(0, 8)}</Text>
+                    <View style={styles.mobilePaymentActions}>
+                      <Pressable disabled={pendingBusy || savingPayment || !pendingStorageReady} onPress={() => void applyPendingOperation("retry", pendingPayment, true)} style={styles.mobilePaymentSaveButton}><Text style={styles.mobilePaymentSaveButtonText}>RETRY / CONFIRM</Text></Pressable>
+                      <Pressable disabled={pendingBusy || savingPayment || !pendingStorageReady} onPress={() => checkPendingStatus()} style={styles.mobilePaymentSecondaryButton}><Text style={styles.mobilePaymentSecondaryButtonText}>CHECK STATUS</Text></Pressable>
+                      <Pressable disabled={pendingBusy || savingPayment || !pendingStorageReady} onPress={() => confirmPendingCancellation(pendingPayment)} style={styles.mobilePaymentSecondaryButton}><Text style={styles.mobilePaymentSecondaryButtonText}>CANCEL REQUEST</Text></Pressable>
+                    </View>
+                    <Text style={styles.mobilePaymentHint}>Retry uses the same saved request. Cancelling does not refund money already received.</Text>
+                  </> : <Text style={styles.mobilePaymentHint}>Resolve the pending request for booking {pendingPayment.bookingId} before making another payment.</Text>}
+                </View>
+              ) : null}
+
+              {canViewPayments && financialSnapshot && financialSnapshot.balanceDue > 0 && !pendingPayment && pendingStorageReady ? (
                 <>
                   <View style={styles.detailDivider} />
 
                   <Pressable
-                    disabled={savingPayment || !canCreatePayments}
+                    disabled={savingPayment || pendingBusy || !canCreatePayments}
                     onPress={() => void openPaymentEditor()}
                     style={({ pressed }) => [
                       styles.mobilePaymentPrimaryButton,
@@ -1530,7 +1853,7 @@ function BookingDetailsModal({
                         Add payment
                       </Text>
                       <Text style={styles.mobilePaymentHint}>
-                        Balance due {money(balanceDue)}
+                        Balance due {money(financialSnapshot.balanceDue)}
                       </Text>
 
                       <View style={styles.mobilePaymentField}>

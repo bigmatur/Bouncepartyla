@@ -41,6 +41,7 @@ export async function GET(request: Request) {
   const drivers = await loadDriverLiveDashboardData({
     supabase,
     selectedDate,
+    includeBookingMarkers: access.role !== "driver",
   });
 
   return NextResponse.json({

@@ -66,6 +66,23 @@ type EventDraft = {
 
 type TimePickerMode = "start" | "end" | null;
 
+function optionTextKey(productId: string, groupId: string, optionId: string) {
+  return `${productId}:${groupId}:${optionId}`;
+}
+
+function optionTextLimit(option: MobileNewBookingModifierOption) {
+  const limit = option.customTextMaxLength;
+  return typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= 1000
+    ? limit : 250;
+}
+
+function optionTextError(option: MobileNewBookingModifierOption, raw: string) {
+  const value = raw.trim();
+  if (option.customTextRequired && !value) return "Required";
+  if (Array.from(value).length > optionTextLimit(option)) return "Text is too long";
+  return "";
+}
+
 const COLORS = {
   background: "#f5f1e8",
   navy: "#23313f",
@@ -365,6 +382,7 @@ const [
   selectedModifierQuantities,
   setSelectedModifierQuantities,
 ] = useState<Record<string, Record<string, number>>>({});
+const [optionTexts, setOptionTexts] = useState<Record<string, string>>({});
 
 const [
   modifierAvailabilityByProductId,
@@ -906,7 +924,35 @@ const [
       [bootstrap?.modifierGroups, selectedProductIds],
     );
 
+  const selectedTextKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const group of activeModifierGroupsForSelectedProducts) {
+      const quantities = selectedModifierQuantities[`${group.productId}:${group.id}`] || {};
+      for (const option of group.options) {
+        if (option.active !== false && option.customTextEnabled && Number(quantities[option.id] || 0) > 0) {
+          keys.add(optionTextKey(group.productId, group.id, option.id));
+        }
+      }
+    }
+    return keys;
+  }, [activeModifierGroupsForSelectedProducts, selectedModifierQuantities]);
+
+  useEffect(() => {
+    setOptionTexts(current => {
+      const entries = Object.entries(current).filter(([key]) => selectedTextKeys.has(key));
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+    });
+  }, [selectedTextKeys]);
+
+  const optionTextsValid = activeModifierGroupsForSelectedProducts.every(group =>
+    group.options.every(option => {
+      const key = optionTextKey(group.productId, group.id, option.id);
+      return !selectedTextKeys.has(key) || !optionTextError(option, optionTexts[key] || "");
+    }),
+  );
+
   const modifierStepValid =
+    optionTextsValid &&
     !modifierAvailabilityLoading &&
     !modifierAvailabilityError &&
     activeModifierGroupsForSelectedProducts
@@ -953,7 +999,8 @@ const [
             ? modifierStepValid
             : step === 5
               ? Boolean(
-                  pricing &&
+                  optionTextsValid &&
+                    pricing &&
                     pricing.ok === true &&
                     !pricingLoading &&
                     !pricingError &&
@@ -1156,6 +1203,10 @@ const [
             productId,
             groupId,
             optionId,
+            ...(selectedTextKeys.has(optionTextKey(productId, groupId, optionId)) &&
+                (optionTexts[optionTextKey(productId, groupId, optionId)] || "").trim()
+              ? { customText: optionTexts[optionTextKey(productId, groupId, optionId)].trim() }
+              : {}),
             quantity: Math.max(
               1,
               Number(quantity || 1),
@@ -1237,6 +1288,10 @@ const [
   };
 
   const openCompletionFlow = async () => {
+    if (!optionTextsValid) {
+      setCreateBookingError("Complete the required option text fields.");
+      return;
+    }
     if (!pricing || !bootstrap) {
       return;
     }
@@ -1367,6 +1422,10 @@ const [
   };
 
   const submitCompletedBooking = async () => {
+    if (!optionTextsValid) {
+      setCreateBookingError("Complete the required option text fields.");
+      return;
+    }
     if (creatingBooking || !pricing || !bootstrap) {
       return;
     }
@@ -1784,6 +1843,8 @@ const [
               selectedModifierQuantities={
                 selectedModifierQuantities
               }
+              optionTexts={optionTexts}
+              setOptionTexts={setOptionTexts}
               setSelectedModifierQuantities={
                 setSelectedModifierQuantities
               }
@@ -1810,6 +1871,7 @@ const [
               modifierGroups={bootstrap.modifierGroups}
               selectedProductIds={selectedProductIds}
               selectedModifierQuantities={selectedModifierQuantities}
+              optionTexts={optionTexts}
               pricing={pricing}
               pricingLoading={pricingLoading}
               pricingError={pricingError}
@@ -3760,6 +3822,7 @@ function ReviewStep({
   modifierGroups,
   selectedProductIds,
   selectedModifierQuantities,
+  optionTexts,
   pricing,
   pricingLoading,
   pricingError,
@@ -3774,6 +3837,7 @@ function ReviewStep({
   modifierGroups: MobileNewBookingModifierGroup[];
   selectedProductIds: string[];
   selectedModifierQuantities: Record<string, Record<string, number>>;
+  optionTexts: Record<string, string>;
   pricing: MobileNewBookingPricing | null;
   pricingLoading: boolean;
   pricingError: string;
@@ -3822,6 +3886,10 @@ function ReviewStep({
           productName: String(product?.name || "Product"),
           groupName: String(group.name || "Options"),
           optionName: String(option.name || "Option"),
+          customText: option.customTextEnabled
+            ? (optionTexts[optionTextKey(group.productId, group.id, optionId)] || "").trim()
+            : "",
+          customTextLabel: option.customTextLabel || "Additional details",
           quantity: Number(quantity || 0),
         };
       })
@@ -3915,6 +3983,7 @@ function ReviewStep({
                     <Text style={[styles.reviewMuted, styles.reviewValueFlexible]}>
                       {item.groupName}: {item.optionName}
                       {item.quantity > 1 ? ` × ${item.quantity}` : ""}
+                      {item.customText ? `\n${item.customTextLabel}: ${item.customText}` : ""}
                     </Text>
                     <Text style={styles.reviewValue}>
                       {optionLine ? reviewMoney(optionLine.lineTotal) : "—"}
@@ -4327,6 +4396,8 @@ function OptionsStep({
   modifierGroups,
   selectedProductIds,
   selectedModifierQuantities,
+  optionTexts,
+  setOptionTexts,
   setSelectedModifierQuantities,
   modifierAvailabilityByProductId,
   modifierAvailabilityLoading,
@@ -4339,6 +4410,8 @@ function OptionsStep({
     string,
     Record<string, number>
   >;
+  optionTexts: Record<string, string>;
+  setOptionTexts: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setSelectedModifierQuantities: React.Dispatch<
     React.SetStateAction<
       Record<string, Record<string, number>>
@@ -5063,6 +5136,34 @@ function OptionsStep({
                                 </Text>
                               </View>
                             </Pressable>
+
+                            {selected && option.customTextEnabled ? (() => {
+                              const textKey = optionTextKey(product.id, group.id, option.id);
+                              const value = optionTexts[textKey] || "";
+                              const error = optionTextError(option, value);
+                              return (
+                                <View style={{ paddingHorizontal: 12, paddingBottom: 12 }}>
+                                  <Text style={styles.fieldLabel}>
+                                    {option.customTextLabel || "Additional details"}
+                                    {option.customTextRequired ? " (required)" : " (optional)"}
+                                  </Text>
+                                  <TextInput
+                                    style={[styles.input, { minHeight: 72, paddingVertical: 10, textAlignVertical: "top" }]}
+                                    accessibilityLabel={option.customTextLabel || "Additional details"}
+                                    placeholder={option.customTextPlaceholder || "Enter details"}
+                                    placeholderTextColor={COLORS.mutedText}
+                                    value={value}
+                                    onChangeText={text => setOptionTexts(current => ({ ...current, [textKey]: text }))}
+                                    maxLength={optionTextLimit(option) * 2}
+                                    multiline
+                                  />
+                                  <Text style={error ? styles.errorText : styles.reviewMuted}>
+                                    {Array.from(value.trim()).length}/{optionTextLimit(option)}
+                                    {error ? ` · ${error}` : ""}
+                                  </Text>
+                                </View>
+                              );
+                            })() : null}
 
                             {!isSingle &&
                             selected ? (

@@ -1,6 +1,12 @@
 import Link from "next/link";
 import { requireAdminDataPermission } from "@/lib/auth/require-admin";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
+import { createServiceClient } from "@/lib/supabase/service";
+import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import { loadPickingOperationalOptionDetails } from "@/lib/booking/picking-operational-option-details";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import { formatTime as formatSystemTime, type TimeFormat } from "@/lib/date-time-format";
 import {
   setAllWarehouseChecklistItemsAction,
@@ -352,6 +358,16 @@ function ProgressBar({ percent }: { percent: number }) {
   );
 }
 
+function getPickingDayMarkerIcons(bookings: any[]): BookingMarkerIcon[] {
+  const icons = new Map<string, BookingMarkerIcon>();
+  for (const booking of bookings) {
+    for (const icon of (booking.markerIcons || []) as BookingMarkerIcon[]) {
+      if (!icons.has(icon.id)) icons.set(icon.id, icon);
+    }
+  }
+  return Array.from(icons.values());
+}
+
 function Calendar({ bookings, days, selectedIso, view }: { bookings: any[]; days: ReturnType<typeof calendarDays>; selectedIso: string; view: CalendarView }) {
   return (
     <>
@@ -386,6 +402,7 @@ function Calendar({ bookings, days, selectedIso, view }: { bookings: any[]; days
                 ) : (
                   <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[#e6ddd3]" />
                 )}
+                <BookingMarkerIcons icons={getPickingDayMarkerIcons(dayBookings)} size={16} maxItems={2} className="mt-1 justify-center" />
               </Link>
             );
           })}
@@ -428,8 +445,9 @@ function Calendar({ bookings, days, selectedIso, view }: { bookings: any[]; days
                   {dayBookings.slice(0, 2).map((booking) => {
                     const markerColor = getBookingMarkerColor(booking, booking.booking_modifiers || []);
                     return (
-                      <div key={booking.id} className="truncate rounded-xl px-2.5 py-2 text-[11px] font-semibold text-[#2f2a25] shadow-sm ring-1 ring-black/5" style={{ backgroundColor: `${markerColor}18` }}>
-                        {booking.customers?.full_name || "Customer"}
+                      <div key={booking.id} className="min-w-0 rounded-xl px-2.5 py-2 text-[11px] font-semibold text-[#2f2a25] shadow-sm ring-1 ring-black/5" style={{ backgroundColor: `${markerColor}18` }}>
+                        <div className="truncate">{booking.customers?.full_name || "Customer"}</div>
+                        <BookingMarkerIcons icons={booking.markerIcons} size={16} className="mt-1" />
                       </div>
                     );
                   })}
@@ -444,7 +462,7 @@ function Calendar({ bookings, days, selectedIso, view }: { bookings: any[]; days
   );
 }
 
-function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: any; selectedIso: string; timeFormat: TimeFormat; sequence: number }) {
+function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails }: { booking: any; selectedIso: string; timeFormat: TimeFormat; sequence: number; optionDetails?: readonly OperationalOptionDetail[] }) {
   const markerColor = getBookingMarkerColor(booking, booking.booking_modifiers || []);
   const rows = componentRows(booking);
   const itemGroups = componentGroups(booking, rows);
@@ -466,6 +484,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: 
               <span className={isComplete ? "rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200" : "rounded-full bg-[#fff4d8] px-2.5 py-1 text-[10px] font-bold text-[#8a6b20] ring-1 ring-[#efd582]"}>{progress.status}</span>
             </div>
             <div className="mt-1 text-sm font-semibold text-[#1f1e1b]">{booking.customers?.full_name || "No customer"}</div>
+            <BookingMarkerIcons icons={booking.markerIcons} className="mt-1.5" />
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Delivery {formatDate(deliveryStop?.stop_date)} · {formatTime(deliveryStop?.scheduled_start_time, timeFormat)}{deliveryStop?.scheduled_end_time ? ` - ${formatTime(deliveryStop.scheduled_end_time, timeFormat)}` : ""}</div>
             <div className="mt-1 text-xs leading-5 text-[#6c6258]">Event {formatDate(booking.event_date)} · {formatTime(booking.event_start_time, timeFormat)} - {formatTime(booking.event_end_time, timeFormat)} · Driver {driverForBooking(booking)}</div>
             <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#8b8177]">{address(booking) || "No address"}</div>
@@ -507,6 +526,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: 
                 <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#6c6258]">{group.rows.length + group.additionalRows.length}</span>
               </div>
               <div className="grid gap-2 p-2 sm:p-3">
+                <BookingOperationalOptionDetails showProduct={false} details={optionDetails?.filter(row => row.bookingItemId === group.key)} />
                 {group.rows.map((row) => {
                   const picked = ["picked", "loaded", "installed", "returned", "consumed"].includes(row.status);
                   return (
@@ -555,6 +575,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence }: { booking: 
               </div>
             </section>
           ))}
+          <BookingOperationalOptionDetails details={optionDetails?.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))} />
           {rows.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d8cec0] bg-white px-4 py-8 text-center text-sm text-[#8b8177]">No inventory reservations for this booking.</div> : null}
         </div>
       </div>
@@ -571,7 +592,7 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
   const rangeFrom = toIsoDate(range.start);
   const rangeTo = toIsoDate(range.end);
   const days = calendarDays(selectedDate, view);
-  const { supabase } = await requireAdminDataPermission("inventory.view");
+  const { supabase, sessionSupabase } = await requireAdminDataPermission("inventory.view");
 
   const [routeStopsResult, settingsResult] = await Promise.all([
     supabase
@@ -606,6 +627,8 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
             setup_state,
             setup_zip,
             marker_color,
+            venue_type,
+            generator_required,
             customers ( id, full_name, phone ),
             booking_items ( id, quantity, products ( id, name, image_url ) ),
             booking_modifiers ( id, booking_item_id, inventory_item_id, modifier_group_option_id, notes ),
@@ -666,13 +689,31 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
     checklistByBookingId.set(key, rows);
   }
 
-  const bookings = (bookingsResult.data || [])
+  const visibleBookings = (bookingsResult.data || [])
     .filter((booking: any) => !["cancelled", "canceled", "refunded"].includes(String(booking.status || "").toLowerCase()))
     .map((booking: any) => ({
       ...booking,
       route_stops: stopsByBookingId.get(String(booking.id)) || [],
       booking_checklist_items: checklistByBookingId.get(String(booking.id)) || [],
     }));
+  let markerIconsByBookingId = new Map<string, BookingMarkerIcon[]>();
+
+  if (visibleBookings.length > 0) {
+    try {
+      // requireAdminDataPermission("inventory.view") and the existing order
+      // queries define the scope. The trusted reader only loads catalog metadata.
+      const resolved = await loadBookingMarkerIcons(createServiceClient(), visibleBookings);
+      markerIconsByBookingId = resolved.byBookingId;
+    } catch {
+      console.warn("[booking-marker-icons] warehouse markers unavailable");
+    }
+  }
+
+  const bookings = visibleBookings.map((booking: any) => ({
+    ...booking,
+    markerIcons: markerIconsByBookingId.get(booking.id) || [],
+  }));
+
   const selectedBookings = bookings
     .filter((booking: any) => pickingDateForBooking(booking) === selectedIso)
     .sort((left: any, right: any) => {
@@ -682,6 +723,15 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
       if (orderDifference !== 0) return orderDifference;
       return String(leftStop?.scheduled_start_time || "").localeCompare(String(rightStop?.scheduled_start_time || ""));
     });
+  // Read text only for the selected day's rendered cards, never the whole calendar.
+  const optionDetailsByStopId = await loadPickingOperationalOptionDetails(
+    sessionSupabase, createServiceClient, selectedIso,
+    selectedBookings.flatMap((booking: any) => {
+      const stop = deliveryStopForBooking(booking);
+      return stop?.id && stop.booking_id === booking.id
+        ? [{ id: stop.id, booking_id: booking.id }] : [];
+    }), true,
+  );
   const grouped = new Map<string, any[]>();
 
   for (const booking of selectedBookings) {
@@ -742,9 +792,13 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
                   </div>
                 </div>
               </div>
-              {vehicleBookings.map((booking, index) => (
-                <BookingCard key={booking.id} booking={booking} selectedIso={selectedIso} timeFormat={timeFormat} sequence={index + 1} />
-              ))}
+              {vehicleBookings.map((booking, index) => {
+                const stop = deliveryStopForBooking(booking);
+                const entry = stop?.id ? optionDetailsByStopId[stop.id] : undefined;
+                return <BookingCard key={booking.id} booking={booking} selectedIso={selectedIso}
+                  timeFormat={timeFormat} sequence={index + 1}
+                  optionDetails={entry?.bookingId === booking.id ? entry?.details : undefined} />;
+              })}
             </section>
           );
         })}

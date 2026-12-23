@@ -2,6 +2,7 @@ import type { BookingDetails } from "../booking-types";
 import type { BookingPageModel } from "../booking-view-model";
 
 import BookingAddOns from "./BookingAddOns";
+import BookingCustomOptionDetails from "./BookingCustomOptionDetails";
 import BookingDeliveryTracking from "./BookingDeliveryTracking";
 import BookingEquipment from "./BookingEquipment";
 import BookingNotes from "./BookingNotes";
@@ -25,18 +26,30 @@ export default function BookingDetailsMainColumn({
       (modifier) => !modifier.booking_item_id,
     );
 
+  const displayedItemIds = new Set(details.items.map(item => item.id));
+  const unmatched = (details.custom_option_details || []).filter(detail =>
+    !details.modifiers.some(modifier => modifier.id === detail.id &&
+      modifier.booking_item_id === detail.bookingItemId &&
+      (!modifier.booking_item_id || displayedItemIds.has(modifier.booking_item_id))));
   return (
     <div className="order-2 space-y-4 sm:space-y-6 lg:order-1">
       <BookingEquipment
         items={details.items}
         modifiers={details.modifiers}
+        optionDetails={details.custom_option_details}
       />
 
       {bookingLevelModifiers.length > 0 ? (
         <BookingAddOns
           modifiers={bookingLevelModifiers}
+          optionDetails={details.custom_option_details}
         />
       ) : null}
+
+      <BookingCustomOptionDetails
+        details={unmatched}
+        items={details.items}
+      />
 
       <BookingDeliveryTracking
         eventDate={booking.event_date}

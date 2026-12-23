@@ -1,6 +1,8 @@
 import { requireAdminPermission } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
+import { loadBookingMarkerIcons } from "@/lib/booking/booking-marker-icons";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import { resolveCustomerDisplayStatus } from "@/lib/booking/customer-display-status";
 import { archiveSelectedBookingsAction } from "./actions";
 import { restoreArchivedBookingFromListAction } from "./[id]/booking-admin-actions";
@@ -252,6 +254,8 @@ export default async function AdminBookingsPage({
       setup_state,
       setup_zip,
       marker_color,
+      venue_type,
+      generator_required,
       internal_notes,
       total_amount,
       deposit_amount,
@@ -442,6 +446,9 @@ export default async function AdminBookingsPage({
     canViewFinancials && selectedBalance === "due"
       ? bookings.filter((booking: any) => Number(booking.balance_due || 0) > 0)
       : bookings;
+
+  const { byBookingId: markerIconsByBookingId } =
+    await loadBookingMarkerIcons(privilegedSupabase, filteredBookings);
 
   const productIds = Array.from(
     new Set(
@@ -831,6 +838,10 @@ export default async function AdminBookingsPage({
                       <div className="mt-1 line-clamp-2 text-[13px] font-semibold leading-5 text-[#1f1e1b] sm:text-sm">
                         {compactProductTitle}
                       </div>
+                      <BookingMarkerIcons
+                        icons={markerIconsByBookingId.get(booking.id)}
+                        className="mt-1.5"
+                      />
                       <div className="mt-1 truncate text-xs text-[#6c6258] sm:text-sm">{customer?.full_name || "No customer"} · {canViewContactData ? (customer?.phone || "No phone") : "Restricted"}</div>
                       {address && <div className="mt-1 line-clamp-2 text-xs leading-5 text-[#8b8177]">{address}</div>}
                     </div>

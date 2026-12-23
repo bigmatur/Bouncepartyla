@@ -4,6 +4,7 @@ import { cache } from "react";
 import { notFound } from "next/navigation";
 
 import { requireAdminPreviewUser } from "@/lib/auth/require-admin-preview";
+import { loadPreviewBookingOptionDetails } from "@/lib/booking/customer-booking-option-details";
 import type { BookingDetails } from "./booking-types";
 import { normalizeBookingDetails } from "./booking-page-utils";
 
@@ -166,5 +167,8 @@ for (const row of categoriesResult.data ?? []) {
     cancellation_request: null,
   });
 
-  return details;
+  return {
+    ...details,
+    custom_option_details: await loadPreviewBookingOptionDetails(supabase, bookingId, booking.id),
+  };
 });

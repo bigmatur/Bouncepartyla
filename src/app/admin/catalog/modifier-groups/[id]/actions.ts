@@ -3,6 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { resolveMarkerIconSelection } from "@/lib/catalog/modifier-marker-icons";
+import { resolveCustomTextSettings } from "@/lib/catalog/modifier-custom-text";
+
+import { resolveSystemMarkerSource } from "@/lib/catalog/modifier-system-marker";
 
 const BUCKET_NAME = "catalog-images";
 
@@ -304,6 +308,9 @@ export async function createModifierGroupOptionAction(formData: FormData) {
   }
 
   const markerColor = resolveOptionMarkerColor(formData);
+  const markerIconId = await resolveMarkerIconSelection({
+    supabase, formData, groupId,
+  });
 
   const payload: Record<string, any> = {
     modifier_group_id: groupId,
@@ -321,6 +328,30 @@ export async function createModifierGroupOptionAction(formData: FormData) {
 
   if (markerColor) {
     payload.marker_color = markerColor;
+  }
+
+  if (markerIconId !== undefined) {
+    payload.marker_icon_id = markerIconId;
+  }
+
+  const systemMarkerSource = await resolveSystemMarkerSource({
+    supabase, formData, groupId,
+  });
+  if (systemMarkerSource !== undefined) payload.system_marker_source = systemMarkerSource;
+  const customTextSettings = await resolveCustomTextSettings({
+    supabase, formData, groupId,
+  });
+  if (customTextSettings !== undefined || systemMarkerSource !== undefined) {
+    if (customTextSettings !== undefined) Object.assign(payload, customTextSettings);
+    const result = await supabase
+      .from("modifier_group_options")
+      .insert(payload)
+      .select("id").single();
+    if (result.error || !result.data) {
+      throw new Error(result.error?.message || "Could not save option settings.");
+    }
+    revalidateGroup(groupId);
+    return;
   }
 
   let { error } = await supabase
@@ -371,6 +402,9 @@ export async function updateModifierGroupOptionAction(formData: FormData) {
   const inventoryBehavior = getInventoryBehavior(formData);
 
   const markerColor = resolveOptionMarkerColor(formData);
+  const markerIconId = await resolveMarkerIconSelection({
+    supabase, formData, groupId, optionId,
+  });
 
   const payload: Record<string, any> = {
     option_name: optionName,
@@ -385,6 +419,32 @@ export async function updateModifierGroupOptionAction(formData: FormData) {
     sort_order: getNumber(formData, "sortOrder", 100),
     updated_at: new Date().toISOString(),
   };
+
+  if (markerIconId !== undefined) {
+    payload.marker_icon_id = markerIconId;
+  }
+
+  const systemMarkerSource = await resolveSystemMarkerSource({
+    supabase, formData, groupId, optionId,
+  });
+  if (systemMarkerSource !== undefined) payload.system_marker_source = systemMarkerSource;
+  const customTextSettings = await resolveCustomTextSettings({
+    supabase, formData, groupId, optionId,
+  });
+  if (customTextSettings !== undefined || systemMarkerSource !== undefined) {
+    if (customTextSettings !== undefined) Object.assign(payload, customTextSettings);
+    const result = await supabase
+      .from("modifier_group_options")
+      .update(payload)
+      .eq("id", optionId)
+      .eq("modifier_group_id", groupId)
+      .select("id").single();
+    if (result.error || !result.data) {
+      throw new Error(result.error?.message || "Could not save option settings.");
+    }
+    revalidateGroup(groupId);
+    return;
+  }
 
   let { error } = await supabase
     .from("modifier_group_options")

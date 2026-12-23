@@ -1,6 +1,8 @@
 import { requireAdminUser } from "@/lib/auth/require-admin";
 import { createServiceClient } from "@/lib/supabase/service";
+import { loadDriverOperationalOptionDetails } from "@/lib/booking/driver-operational-option-details";
 import DriverRouteApp from "./DriverRouteApp";
+import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 import { getBookingMarkerColor } from "@/lib/booking/marker-color";
 import { getMyStaffTimeDashboard } from "@/lib/staff-time/dashboard";
 
@@ -197,6 +199,8 @@ export default async function DriverRoutePage({
       bookings (
         id,
         booking_number,
+        venue_type,
+        generator_required,
         balance_due,
         archived_at,
         internal_notes,
@@ -309,6 +313,46 @@ export default async function DriverRoutePage({
       };
     });
 
+  // The existing stop query is already scoped to the selected/locked driver.
+  // For newly exposed marker metadata, fail closed if that locked name is empty.
+  const driverMarkerInputs = new Map<string, BookingMarkerInput>();
+  const canReadStopMarkers = (stop: any) =>
+    (!isLockedDriverScope ||
+      (Boolean(forcedDriverName) && stop.driver_name === forcedDriverName)) &&
+    ["delivery", "pickup"].includes(String(stop.stop_type || "").toLowerCase());
+
+  for (const stop of stops) {
+    if (!canReadStopMarkers(stop)) continue;
+
+    const booking = Array.isArray(stop.bookings) ? stop.bookings[0] : stop.bookings;
+    if (!booking?.id || booking.id !== stop.booking_id) continue;
+    if (!driverMarkerInputs.has(booking.id)) {
+      driverMarkerInputs.set(booking.id, {
+        id: booking.id,
+        venue_type: booking.venue_type,
+        generator_required: booking.generator_required,
+        booking_modifiers: booking.booking_modifiers || [],
+      });
+    }
+  }
+
+  const { byBookingId: markerIconsByBookingId } = await loadBookingMarkerIcons(
+    privilegedSupabase,
+    Array.from(driverMarkerInputs.values()),
+  );
+  const optionDetailsByStopId = await loadDriverOperationalOptionDetails(
+    supabase, createServiceClient, access, selectedDate, stops.filter(canReadStopMarkers), true,
+  );
+
+  const stopsWithMarkerIcons = stops.map((stop: any) => ({
+    ...stop,
+    optionDetails: optionDetailsByStopId[stop.id]?.bookingId === stop.booking_id
+      ? optionDetailsByStopId[stop.id]?.details : undefined,
+    markerIcons: canReadStopMarkers(stop)
+      ? markerIconsByBookingId.get(stop.booking_id) || []
+      : [],
+  }));
+
   const driverNames = Array.from(
     new Set(
       [
@@ -351,7 +395,7 @@ export default async function DriverRoutePage({
 
   return (
     <DriverRouteApp
-      stops={stops}
+      stops={stopsWithMarkerIcons}
       selectedDate={selectedDate}
       selectedDriver={effectiveSelectedDriver}
       driverNames={scopedDriverNames}

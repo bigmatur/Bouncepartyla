@@ -28,7 +28,7 @@ export default async function AdminRoutesLivePage({
   const resolvedSearchParams = searchParams ? await searchParams : {};
   const selectedDate = String(resolvedSearchParams?.date || todayISO());
 
-  const { supabase } = await requireAdminPermission("routes.view");
+  const { supabase, access } = await requireAdminPermission("routes.view");
 
   const googleMapsApiKey =
     process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ||
@@ -38,6 +38,7 @@ export default async function AdminRoutesLivePage({
   const drivers = await loadDriverLiveDashboardData({
     supabase,
     selectedDate,
+    includeBookingMarkers: access.role !== "driver",
   });
 
   const sinceDate = new Date();

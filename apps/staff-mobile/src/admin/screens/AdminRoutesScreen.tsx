@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -12,9 +12,14 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../../components/MobileOperationalOptionDetails";
+import { loadAdminRouteMarkerIconsFromMobile, loadAdminRouteOptionDetailsFromMobile } from "../../lib/mobileApi";
+import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
 
 type AdminRouteStop = {
   id: string;
+  markerIcons?: MobileBookingMarkerIcon[];
+  optionDetails?: MobileOperationalOptionDetail[];
   booking_id?: string | null;
   stop_date?: string | null;
   stop_type?: string | null;
@@ -161,7 +166,18 @@ export function AdminRoutesScreen() {
   const [date, setDate] = useState(localDateISO);
   const [filter, setFilter] = useState<RouteFilter>("all");
   const [stops, setStops] = useState<AdminRouteStop[]>([]);
+  const [markerIconsByStopId, setMarkerIconsByStopId] =
+    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const [optionDetailsByStopId, setOptionDetailsByStopId] = useState(() =>
+    new Map<string, MobileOperationalOptionDetail[]>());
+  const markerLoadVersion = useRef(0);
+  useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [selectedStop, setSelectedStop] = useState<AdminRouteStop | null>(null);
+  const selectedStopWithMarkers = useMemo(() => selectedStop ? {
+    ...selectedStop,
+    markerIcons: markerIconsByStopId.get(selectedStop.id) || [],
+    optionDetails: selectedStop.stop_date === date ? optionDetailsByStopId.get(selectedStop.id) || [] : [],
+  } : null, [selectedStop, markerIconsByStopId, optionDetailsByStopId, date]);
   const [drivers, setDrivers] = useState<RouteDriver[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -169,6 +185,8 @@ export function AdminRoutesScreen() {
 
   const loadStops = useCallback(async () => {
     setError("");
+    const markerVersion = ++markerLoadVersion.current;
+    setOptionDetailsByStopId(new Map());
 
     const [result, driversResult] = await Promise.all([
       supabase
@@ -213,11 +231,37 @@ export function AdminRoutesScreen() {
         .order("name", { ascending: true }),
     ]);
 
+    if (markerVersion !== markerLoadVersion.current) return;
     if (result.error) {
       throw new Error(result.error.message);
     }
 
-    setStops((result.data || []) as AdminRouteStop[]);
+    const rows = (result.data || []) as AdminRouteStop[];
+    setStops(rows);
+    setMarkerIconsByStopId(new Map());
+    if (rows.length > 0) {
+      void loadAdminRouteOptionDetailsFromMobile(date).then(result => {
+        if (markerVersion !== markerLoadVersion.current) return;
+        const details = new Map<string, MobileOperationalOptionDetail[]>();
+        for (const stop of rows) {
+          const entry = result[stop.id];
+          if (stop.booking_id && entry?.bookingId === stop.booking_id) {
+            details.set(stop.id, normalizeOperationalOptionDetails(entry.details));
+          }
+        }
+        setOptionDetailsByStopId(details);
+      }).catch(() => { /* Optional enrichment must not block route operations. */ });
+      void loadAdminRouteMarkerIconsFromMobile(date).then(result => {
+        if (markerVersion !== markerLoadVersion.current) return;
+        const icons = new Map<string, MobileBookingMarkerIcon[]>();
+        for (const stop of rows) {
+          if (stop.booking_id) icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
+        }
+        setMarkerIconsByStopId(icons);
+      }).catch(() => {
+        // Route operations still work without optional icon data.
+      });
+    }
     if (!driversResult.error) {
       setDrivers((driversResult.data || []) as RouteDriver[]);
     }
@@ -515,6 +559,9 @@ export function AdminRoutesScreen() {
                     </Text>
                   </View>
 
+                  <MobileBookingMarkerIcons icons={markerIconsByStopId.get(stop.id)} size={20} maxItems={6} />
+                  <MobileOperationalOptionDetails details={stop.stop_date === date ? optionDetailsByStopId.get(stop.id) : undefined} compact />
+
                   {stop.items_summary ? (
                     <Text style={styles.items} numberOfLines={2}>
                       {stop.items_summary}
@@ -535,7 +582,7 @@ export function AdminRoutesScreen() {
       </ScrollView>
 
       <RouteStopDetails
-        stop={selectedStop}
+        stop={selectedStopWithMarkers}
         drivers={drivers}
         onUpdated={async () => {
           await loadStops();
@@ -734,6 +781,9 @@ function RouteStopDetails({
               </View>
             ) : null}
 
+            <MobileBookingMarkerIcons icons={stop.markerIcons} size={28} />
+            <MobileOperationalOptionDetails details={stop.optionDetails} />
+
             {stop.items_summary ? (
               <View style={styles.modalSection}>
                 <Text style={styles.sectionLabel}>ITEMS</Text>
@@ -785,7 +835,7 @@ function Detail({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: "#f5f1e8" },
   content: {
-    paddingTop: 62,
+    paddingTop: 12,
     paddingHorizontal: 18,
     paddingBottom: 120,
   },

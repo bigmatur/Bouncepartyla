@@ -24,6 +24,11 @@ type ModifierOption = {
   modifierGroupId: string;
   name: string;
   priceDelta: number;
+  customTextEnabled?: boolean;
+  customTextRequired?: boolean;
+  customTextLabel?: string | null;
+  customTextPlaceholder?: string | null;
+  customTextMaxLength?: number;
   inventoryItemId?: string | null;
   inventoryQuantity: number;
   trackInventory: boolean;
@@ -43,6 +48,7 @@ type ModifierGroup = {
 };
 
 type InitialItem = {
+  originalItemId?: string;
   productId: string;
   quantity: number;
   unitPrice: number;
@@ -53,6 +59,7 @@ type InitialModifierSelection = {
   itemIndex: number;
   groupId: string;
   optionId: string;
+  customText?: string;
 };
 
 type EditableItem = InitialItem & {
@@ -74,6 +81,10 @@ function getProductPrice(product: Product) {
 
 function modifierKey(itemLocalId: string, groupId: string) {
   return `${itemLocalId}:${groupId}`;
+}
+
+function textKey(itemLocalId: string, groupId: string, optionId: string) {
+  return `${itemLocalId}:${groupId}:${optionId}`;
 }
 
 export default function BookingItemsEditForm({
@@ -159,6 +170,12 @@ export default function BookingItemsEditForm({
 
     return initial;
   });
+
+  const initialTexts = useMemo(() => Object.fromEntries(initialModifierSelections
+    .filter(row => typeof row.customText === "string")
+    .map(row => [textKey(`item-${row.itemIndex}`, row.groupId, row.optionId), row.customText!])),
+    [initialModifierSelections]);
+  const [optionTexts, setOptionTexts] = useState<Record<string, string>>(() => ({ ...initialTexts }));
 
   const newItemCounterRef = useRef(initialItems.length + 1);
   const itemCardRefs = useRef<Record<string, HTMLElement | null>>({});
@@ -254,6 +271,8 @@ export default function BookingItemsEditForm({
       return next;
     });
 
+    setOptionTexts(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(`${localId}:`))));
+
     setActiveItemLocalId((current) => {
       if (current !== localId) {
         return current;
@@ -282,6 +301,9 @@ export default function BookingItemsEditForm({
   }) {
     const key = modifierKey(params.itemLocalId, params.groupId);
 
+    setOptionTexts(current => Object.fromEntries(Object.entries(current).filter(([textId]) =>
+      !textId.startsWith(`${key}:`) || textId === textKey(params.itemLocalId, params.groupId, params.optionId)
+    )));
     setSelectedModifierOptions((current) => ({
       ...current,
       [key]: [params.optionId],
@@ -295,6 +317,13 @@ export default function BookingItemsEditForm({
   }) {
     const key = modifierKey(params.itemLocalId, params.groupId);
 
+    if ((selectedModifierOptions[key] || []).includes(params.optionId)) {
+      setOptionTexts(current => {
+        const next = { ...current };
+        delete next[textKey(params.itemLocalId, params.groupId, params.optionId)];
+        return next;
+      });
+    }
     setSelectedModifierOptions((current) => {
       const existing = current[key] || [];
       const next = existing.includes(params.optionId)
@@ -352,6 +381,21 @@ export default function BookingItemsEditForm({
     });
   }, [modifierGroups, selectedItems, selectedModifierOptions]);
 
+  function textError(option: ModifierOption, key: string) {
+    const value = optionTexts[key] || "";
+    if (!option.customTextEnabled || (initialTexts[key] !== undefined && value === initialTexts[key])) return "";
+    const limit = option.customTextMaxLength ?? 250;
+    if (option.customTextRequired && !value.trim()) return "Required";
+    if (Array.from(value.trim()).length > limit) return `Maximum ${limit} characters`;
+    return "";
+  }
+
+  const optionTextsValid = selectedModifierRows.every(row => {
+    const item = selectedItems[row.itemIndex];
+    const option = getGroupsForProduct(row.productId).find(group => group.id === row.groupId)?.options.find(option => option.id === row.optionId);
+    return !option || !textError(option, textKey(item.localId, row.groupId, row.optionId));
+  });
+
   const productSubtotal = selectedItems.reduce((sum, item) => {
     return sum + item.quantity * item.unitPrice;
   }, 0);
@@ -384,8 +428,8 @@ export default function BookingItemsEditForm({
 
   const initialItemsFingerprint = useMemo(() => {
     return JSON.stringify({
-      items: initialItems,
-      modifiers: initialModifierSelections,
+      items: initialItems.map(({ originalItemId, ...item }) => item),
+      modifiers: initialModifierSelections.map(({ customText, ...selection }) => selection),
     });
   }, [initialItems, initialModifierSelections]);
 
@@ -480,6 +524,7 @@ export default function BookingItemsEditForm({
   return (
     <form action={updateBookingItemsAction} className="space-y-6">
       <input type="hidden" name="bookingId" value={bookingId} />
+      <input type="hidden" name="modifierCustomTextEditVersion" value="1" />
       <input type="hidden" name="originalEventDate" value={initialBooking.eventDate} />
       <input type="hidden" name="editedBy" value="admin_cashier" />
       <input type="hidden" name="hasMaterialChanges" value={hasMaterialChanges ? "true" : "false"} />
@@ -498,6 +543,7 @@ export default function BookingItemsEditForm({
       {selectedItems.map((item, index) => (
         <div key={`item-hidden-${item.localId}`}>
           <input type="hidden" name={`itemProductId_${index}`} value={item.productId} />
+          <input type="hidden" name={`itemOriginalId_${index}`} value={item.originalItemId || ""} />
           <input type="hidden" name={`itemQuantity_${index}`} value={item.quantity} />
           <input type="hidden" name={`itemUnitPrice_${index}`} value={item.unitPrice} />
           <input type="hidden" name={`itemNotes_${index}`} value={item.notes} />
@@ -510,6 +556,9 @@ export default function BookingItemsEditForm({
           <input type="hidden" name={`modifierGroupId_${index}`} value={row.groupId} />
           <input type="hidden" name={`modifierGroupName_${index}`} value={row.groupName} />
           <input type="hidden" name={`modifierOptionId_${index}`} value={row.optionId} />
+          {getGroupsForProduct(row.productId).find(group => group.id === row.groupId)?.options.find(option => option.id === row.optionId)?.customTextEnabled && (
+            <input type="hidden" name={`modifierCustomText_${index}`} value={optionTexts[textKey(selectedItems[row.itemIndex].localId, row.groupId, row.optionId)] || ""} />
+          )}
           <input type="hidden" name={`modifierOptionName_${index}`} value={row.optionName} />
           <input type="hidden" name={`modifierPriceDelta_${index}`} value={row.priceDelta} />
           <input
@@ -896,10 +945,13 @@ export default function BookingItemsEditForm({
                           .sort((a, b) => a.sortOrder - b.sortOrder)
                           .map((option) => {
                             const selected = selectedIds.includes(option.id);
+                            const customKey = textKey(item.localId, group.id, option.id);
+                            const value = option.customTextEnabled ? (optionTexts[customKey] || "") : (initialTexts[customKey] || "");
+                            const error = textError(option, customKey);
 
                             return (
+                              <div key={option.id} className="space-y-2">
                               <button
-                                key={option.id}
                                 type="button"
                                 onClick={() => {
                                   if (isSingle) {
@@ -918,7 +970,7 @@ export default function BookingItemsEditForm({
                                   });
                                 }}
                                 className={[
-                                  "rounded-xl border px-3 py-2 text-left transition",
+                                  "w-full rounded-xl border px-3 py-2 text-left transition",
                                   selected
                                     ? "border-[#23313f] bg-[#23313f] text-white"
                                     : "border-[#ddd2c4] bg-white text-[#3a342d] hover:border-[#ccb796]",
@@ -931,6 +983,31 @@ export default function BookingItemsEditForm({
                                   </div>
                                 )}
                               </button>
+                              {selected && option.customTextEnabled && (
+                                <label className="block rounded-xl border border-[#ddd2c4] bg-white p-3 text-sm">
+                                  <span className="font-semibold text-[#23313f]">
+                                    {option.customTextLabel || "Additional details"} {option.customTextRequired ? "(required)" : "(optional)"}
+                                  </span>
+                                  <textarea
+                                    rows={3}
+                                    value={value}
+                                    placeholder={option.customTextPlaceholder || ""}
+                                    onChange={event => setOptionTexts(current => ({ ...current, [customKey]: event.target.value }))}
+                                    className="mt-2 w-full rounded-lg border border-[#d8cec0] p-2"
+                                    aria-invalid={Boolean(error)}
+                                  />
+                                  <span className={error ? "text-red-700" : "text-[#6c6258]"}>
+                                    {Array.from(value.trim()).length}/{option.customTextMaxLength ?? 250}{error ? ` · ${error}` : ""}
+                                  </span>
+                                </label>
+                              )}
+                              {selected && !option.customTextEnabled && value && (
+                                <div className="rounded-xl border border-[#ddd2c4] bg-white p-3 text-sm">
+                                  <strong>Saved details (catalog field disabled)</strong>
+                                  <p className="whitespace-pre-wrap break-words">{value}</p>
+                                </div>
+                              )}
+                              </div>
                             );
                           })}
                       </div>
@@ -1037,11 +1114,12 @@ export default function BookingItemsEditForm({
         <div className="mt-6">
           <button
             type="submit"
-            disabled={selectedItems.length === 0}
+            disabled={selectedItems.length === 0 || !optionTextsValid}
             className="rounded-full bg-[#23313f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#18222d]"
           >
             Save items and options
           </button>
+          {!optionTextsValid && <p className="mt-2 text-sm text-red-700">Complete the selected option text fields before saving.</p>}
           {hasMaterialChanges ? (
             <p className="mt-2 text-xs text-[#9a7a49]">
               Substantial changes detected. Contract will require re-signature after save.

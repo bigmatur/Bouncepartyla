@@ -1,5 +1,9 @@
 "use client";
 
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
+import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { bookingItemsProductSummary } from "@/lib/booking/booking-items-summary";
 import DriverNavigatorMap from "@/components/admin/routes/DriverNavigatorMap";
@@ -35,6 +39,8 @@ type DriverStop = {
   payment_collected?: boolean | null;
   sort_order: number | null;
   markerColor?: string | null;
+  markerIcons?: readonly BookingMarkerIcon[];
+  optionDetails?: readonly OperationalOptionDetail[];
   bookings?: any;
 };
 
@@ -2341,6 +2347,7 @@ export default function DriverRouteApp({
                       )}
                     </div>
 
+
                     <div className="mt-1 text-sm font-semibold leading-5 text-[#9a723e]">
                       {routeTimeLabel(
                         activeStop,
@@ -2673,6 +2680,10 @@ export default function DriverRouteApp({
                             )}
                           </div>
 
+                          {!breakStop && (
+                            <BookingMarkerIcons icons={stop.markerIcons} size={20} className="mt-1" />
+                          )}
+
                           <div className="mt-0.5 line-clamp-2 text-[12px] font-semibold leading-4 text-[#9a723e] sm:text-sm sm:leading-5">
                             {routeTimeLabel(
                               stop,
@@ -2726,6 +2737,7 @@ export default function DriverRouteApp({
 
                       {expanded && (
                         <div className="border-t border-[#eee5d9] bg-[#fcfaf7] px-4 py-3">
+                          {!breakStop && <BookingOperationalOptionDetails details={stop.optionDetails} />}
                           <div className="grid gap-2 text-sm">
                             {breakStop ? (
                               <>
