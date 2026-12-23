@@ -6,6 +6,7 @@ import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/bo
 import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
 import { loadPickingOperationalOptionDetails } from "@/lib/booking/picking-operational-option-details";
 import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+import { partitionPickingOptions } from "@/lib/booking/picking-option-layout";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
 import { formatTime as formatSystemTime, type TimeFormat } from "@/lib/date-time-format";
 import {
@@ -466,6 +467,9 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
   const markerColor = getBookingMarkerColor(booking, booking.booking_modifiers || []);
   const rows = componentRows(booking);
   const itemGroups = componentGroups(booking, rows);
+  const { informational, attachedByRowId, unmatchedStockIds } = partitionPickingOptions(
+    optionDetails, booking.booking_modifiers || [], itemGroups.flatMap(group => group.additionalRows),
+  );
   const progress = progressForBooking(booking);
   const deliveryStop = stopForType(booking, "delivery");
   const pickupStop = stopForType(booking, "pickup");
@@ -526,7 +530,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
                 <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-[#6c6258]">{group.rows.length + group.additionalRows.length}</span>
               </div>
               <div className="grid gap-2 p-2 sm:p-3">
-                <BookingOperationalOptionDetails showProduct={false} details={optionDetails?.filter(row => row.bookingItemId === group.key)} />
+                <BookingOperationalOptionDetails showProduct={false} details={informational.filter(row => row.bookingItemId === group.key)} unmatchedStockIds={unmatchedStockIds} />
                 {group.rows.map((row) => {
                   const picked = ["picked", "loaded", "installed", "returned", "consumed"].includes(row.status);
                   return (
@@ -566,6 +570,17 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
                         <div className="line-clamp-2 whitespace-normal break-words text-[13px] font-bold leading-4 text-[#1f1e1b] sm:text-sm sm:leading-5">{row.name}</div>
                         <div className="mt-0.5 text-xs text-[#6c6258]">Qty {row.quantity}{row.unitCode ? ` · ${row.unitCode}` : ""}{row.sku ? ` · ${row.sku}` : ""}</div>
                         <div className="mt-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-[#9a723e]">{row.itemType}</div>
+                        {attachedByRowId.get(row.id)?.map(option => (
+                          <div key={option.id} className="mt-1.5 text-xs text-[#6c6258] [overflow-wrap:anywhere]">
+                            {option.groupName && <div className="font-semibold">{option.groupName}</div>}
+                            {option.label.trim().toLowerCase() !== row.name.trim().toLowerCase() && (
+                              <div>{option.label}</div>
+                            )}
+                            {option.text.trim() && <div className="mt-1 whitespace-pre-wrap text-[#23313f]">
+                              <strong>Customer comment: </strong>{option.text}
+                            </div>}
+                          </div>
+                        ))}
                         {picked ? <div className="mt-1 text-xs font-bold text-emerald-700">Completed</div> : null}
                       </div>
                       <PickingToggleButton kind={row.kind} itemId={row.id} bookingId={booking.id} date={selectedIso} initialChecked={picked} />
@@ -575,7 +590,7 @@ function BookingCard({ booking, selectedIso, timeFormat, sequence, optionDetails
               </div>
             </section>
           ))}
-          <BookingOperationalOptionDetails details={optionDetails?.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))} />
+          <BookingOperationalOptionDetails details={informational.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))} unmatchedStockIds={unmatchedStockIds} />
           {rows.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d8cec0] bg-white px-4 py-8 text-center text-sm text-[#8b8177]">No inventory reservations for this booking.</div> : null}
         </div>
       </div>
@@ -631,7 +646,7 @@ export default async function WarehousePickingPage({ searchParams }: PageProps) 
             generator_required,
             customers ( id, full_name, phone ),
             booking_items ( id, quantity, products ( id, name, image_url ) ),
-            booking_modifiers ( id, booking_item_id, inventory_item_id, modifier_group_option_id, notes ),
+            booking_modifiers ( id, booking_item_id, inventory_item_id, modifier_group_option_id, notes, track_inventory ),
             inventory_reservations (
               id,
               booking_item_id,

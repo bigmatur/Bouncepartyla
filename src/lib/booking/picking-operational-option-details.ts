@@ -57,7 +57,7 @@ export async function loadPickingOperationalOptionDetails(
     const stops = [...scoped.values()].filter(row => visible.has(row.booking_id!));
     if (!stops.length) return {};
     const details = await loadOperationalOptionDetails(
-      serviceFactory(), [...visible], includeAllOptions,
+      serviceFactory(), [...visible], includeAllOptions, includeAllOptions,
     );
     return optionDetailsByStop(stops, details);
   } catch {
