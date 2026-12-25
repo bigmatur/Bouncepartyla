@@ -165,13 +165,14 @@ async function main(){
  assert.match(mobileApi,/\/api\/mobile\/driver\/option-details\?date=\$\{encodeURIComponent\(date\)\}/);
  assert.match(mobileApi,/result\.data\.date !== date/);
  const screen=read("apps/staff-mobile/src/screens/HomeScreen.tsx");
- assert.match(screen,/result\.driverId !== route\.driver\.id/);
+ assert.doesNotMatch(screen,/MobileOperationalOptionDetails|loadDriverRouteOptionDetailsFromMobile|routeOptionState|optionDetailsByStopId/);
+  assert.match(screen,/result\.driverId !== route\.driver\.id/);
  assert.match(screen,/entry\?\.bookingId === stop\.booking_id/);
- assert.match(screen,/routeOptionState\.route === route && route\?\.date === selectedDate/);
+ assert.match(screen,/routeMarkerState\.route === route && route\?\.date === selectedDate/);
  assert.match(screen,/if \(!current \|\| !result \|\| result\.date !== route\.date/);
- assert.equal((screen.match(/<MobileOperationalOptionDetails details=/g)||[]).length,3);
- assert.match(screen,/styles\.checklistSheetContent[\s\S]{0,400}<MobileOperationalOptionDetails/);
- console.log("PASS: verified JWT, active driver interface and assignment, date, RLS and exact stop scope, no unrelated service reads, pagination, no-store, marker/payment isolation and three mobile UI bindings");
+ assert.equal((screen.match(/<MobileBookingMarkerIcons/g)||[]).length,3);
+ assert.match(screen,/styles\.checklistSheetContent[\s\S]{0,400}<MobileBookingMarkerIcons/);
+ console.log("PASS: verified JWT, active driver interface and assignment, date, RLS and exact stop scope, no unrelated service reads, pagination, no-store, marker/payment isolation and three marker bindings without driver option details");
  console.log("NOTE: real Supabase RLS, app rendering, refresh and login behavior require staging/device tests.");
 }
 reset();main().catch(e=>{console.error(e);process.exitCode=1});

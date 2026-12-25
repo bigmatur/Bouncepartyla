@@ -1,5 +1,5 @@
 import { loadBookingMarkerIcons, type BookingMarkerInput, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
-import { isOptionDetailsDate, loadOperationalOptionDetails, type OperationalOptionDetail } from "@/lib/booking/operational-option-details";
+import { isOptionDetailsDate } from "@/lib/booking/operational-option-details";
 import RouteOverviewClient from "./RouteOverviewClient";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -176,17 +176,7 @@ export default async function RouteOverviewPage({
     }
   }
 
-  let detailsByBooking = new Map<string, OperationalOptionDetail[]>();
-  if (bookingIds.length) {
-    try {
-      detailsByBooking = await loadOperationalOptionDetails(createServiceClient(), bookingIds, true, true);
-    } catch {
-      console.warn("[route-overview] option details unavailable");
-    }
-  }
-
   const markerIconsByStop = Object.fromEntries(scopedStops.map(stop => [stop.id, iconsByBooking.get(String(stop.booking_id)) || []]));
-  const optionDetailsByStop = Object.fromEntries(scopedStops.map(stop => [stop.id, detailsByBooking.get(String(stop.booking_id)) || []]));
 
 
   const integration = await resolveIntegrationConnection("google_maps");
@@ -200,7 +190,7 @@ export default async function RouteOverviewPage({
     <div>
       <h1>{driverName}</h1>
       <p>{date}</p>
-      <RouteOverviewClient markerIconsByStop={markerIconsByStop} optionDetailsByStop={optionDetailsByStop} apiKey={apiKey} groups={groups} warehouseOriginAddress={warehouseOriginAddress} />
+      <RouteOverviewClient markerIconsByStop={markerIconsByStop} apiKey={apiKey} groups={groups} warehouseOriginAddress={warehouseOriginAddress} />
     </div>
   );
 }

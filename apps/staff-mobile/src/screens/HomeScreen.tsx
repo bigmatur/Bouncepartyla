@@ -49,12 +49,10 @@ import {
 } from "../features/routes/routeActions";
 
 import { supabase } from "../lib/supabase";
-import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../components/MobileOperationalOptionDetails";
 import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../components/MobileBookingMarkerIcons";
 import {
   collectDriverManualPaymentFromMobile,
   loadDriverRouteMarkerIconsFromMobile,
-  loadDriverRouteOptionDetailsFromMobile,
   reportDriverPaymentNotCollectedFromMobile,
   type MobileDriverManualPaymentMethod,
   type MobileDriverPaymentNotCollectedReason,
@@ -446,49 +444,6 @@ const [
     routeMarkerState && routeMarkerState.route === route && route?.date === selectedDate
       ? routeMarkerState.icons
       : null;
-
-  const [routeOptionState, setRouteOptionState] = useState<{
-    route: TodayDriverRoute;
-    details: Map<string, MobileOperationalOptionDetail[]>;
-  } | null>(null);
-
-  useEffect(() => {
-    setRouteOptionState(null);
-    if (!route?.stops.length || route.date !== selectedDate) return;
-
-    let current = true;
-    // Keep custom text independent from route, markers, payments and checklist actions.
-    void (async () => {
-      const session = await supabase.auth.getSession();
-      const actorId = session.data.session?.user.id;
-      if (!current || session.error || !actorId) return;
-      const result = await loadDriverRouteOptionDetailsFromMobile(route.date, actorId);
-      const latest = await supabase.auth.getSession();
-      if (latest.error || latest.data.session?.user.id !== actorId) return;
-      if (!current || !result || result.date !== route.date ||
-          result.driverId !== route.driver.id) return;
-      const details = new Map<string, MobileOperationalOptionDetail[]>();
-      for (const stop of route.stops) {
-        if (!stop.booking_id || stop.stop_date !== route.date ||
-            stop.driver_name !== route.driver.name || isBreakStop(stop) ||
-            !["delivery", "pickup"].includes(String(stop.stop_type || "")) ||
-            ["cancelled", "canceled"].includes(String(stop.status || "").toLowerCase())) continue;
-        const entry = result.data[stop.id];
-        if (entry?.bookingId === stop.booking_id) {
-          details.set(stop.id, normalizeOperationalOptionDetails(entry.details));
-        }
-      }
-      setRouteOptionState({ route, details });
-    })().catch(() => {
-      // Missing or unavailable option-text endpoint must never block driver work.
-    });
-    return () => { current = false; };
-  }, [route, selectedDate]);
-
-  // Avoid displaying stale text when changing route/date, even if the next date request fails.
-  const optionDetailsByStopId =
-    routeOptionState && routeOptionState.route === route && route?.date === selectedDate
-      ? routeOptionState.details : null;
 
   const [loading, setLoading] = useState(true);
 
@@ -2803,9 +2758,6 @@ useEffect(() => {
                 />
               ) : null}
 
-              {!isBreakStop(activeStop) ? (
-                <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(activeStop.id)} />
-              ) : null}
 
               {activeStop.items_summary ? (
                 <View
@@ -3504,9 +3456,6 @@ useEffect(() => {
                           />
                         ) : null}
 
-                        {!isBreak ? (
-                          <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(stop.id)} compact />
-                        ) : null}
 
                         {!isBreak && stop.weather ? (
                           <Text
@@ -4011,9 +3960,6 @@ useEffect(() => {
             >
               {activeStop && !isBreakStop(activeStop) ? (
                 <MobileBookingMarkerIcons icons={markerIconsByStopId?.get(activeStop.id)} size={28} />
-              ) : null}
-              {activeStop && !isBreakStop(activeStop) ? (
-                <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(activeStop.id)} />
               ) : null}
               {checklistLoading ? (
                 <View

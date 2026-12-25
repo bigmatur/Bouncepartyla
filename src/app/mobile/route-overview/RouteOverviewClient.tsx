@@ -2,9 +2,7 @@
 
 import { useState, type ComponentProps } from "react";
 import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
-import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
 import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
-import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
 import RouteOrder, { RouteOrderStop } from "./RouteOrder";
 
@@ -19,10 +17,8 @@ export default function RouteOverviewClient({
   warehouseOriginAddress,
   groups,
   markerIconsByStop,
-  optionDetailsByStop,
 }: Pick<MapProps, "apiKey" | "warehouseOriginAddress" | "groups"> & {
   markerIconsByStop: Record<string, BookingMarkerIcon[]>;
-  optionDetailsByStop: Record<string, OperationalOptionDetail[]>;
 }) {
   const [segments, setSegments] = useState<Segments>({});
 
@@ -86,7 +82,6 @@ const leg = (segments[group.driverId] || []).find(item => item.toStopId === stop
                     {stop.items_summary.trim()}
                   </p>
                 ) : null}
-                <BookingOperationalOptionDetails details={optionDetailsByStop[stop.id]} />
                                  </div>);
           })}
         </div>
