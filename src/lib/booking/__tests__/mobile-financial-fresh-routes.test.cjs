@@ -38,6 +38,7 @@ function loadRoute(relativePath, options = {}) {
     },
     "@/lib/supabase/service": { createServiceClient: () => service },
     "@/lib/booking/operational-option-details": { loadOperationalOptionDetails: () => { throw new Error("Unexpected option lookup in financial API"); } },
+    "@/lib/booking/booking-marker-colors": { loadBookingMarkerColors: async () => new Map() },
     "@/lib/booking/booking-marker-icons": { loadBookingMarkerIcons: () => { throw new Error("Unexpected marker lookup in financial API"); } },
   };
   const exports = {};

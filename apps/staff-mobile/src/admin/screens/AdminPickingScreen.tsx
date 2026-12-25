@@ -1,3 +1,4 @@
+import { normalizeBookingMarkerColor } from "../../lib/bookingMarkerColor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -199,6 +200,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
     date: string;
     byStopId: Map<string, { bookingId: string; details: MobileOperationalOptionDetail[] }>;
   } | null>(null);
+  const [markerColorsByBookingId, setMarkerColorsByBookingId] = useState(() => new Map<string, string | undefined>());
   const markerLoadVersion = useRef(0);
   useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -212,6 +214,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
     const markerVersion = ++markerLoadVersion.current;
     setOptionState(null);
     setMarkerIconsByBookingId(new Map());
+    setMarkerColorsByBookingId(new Map());
     const stopsResult = await supabase
       .from("route_stops")
       .select("id, booking_id, stop_date, scheduled_start_time, driver_name, truck_name, sort_order")
@@ -229,6 +232,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
     if (bookingIds.length === 0) {
       setOrders([]);
       setMarkerIconsByBookingId(new Map());
+      setMarkerColorsByBookingId(new Map());
       return;
     }
 
@@ -290,6 +294,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
     });
     setOrders(nextOrders);
     setMarkerIconsByBookingId(new Map());
+    setMarkerColorsByBookingId(new Map());
 
     if (nextOrders.length > 0) {
       const visibleIds = new Set(nextOrders.map(order => order.booking.id));
@@ -297,9 +302,10 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
         if (markerVersion !== markerLoadVersion.current) return;
         const icons = new Map<string, MobileBookingMarkerIcon[]>();
         for (const id of visibleIds) {
-          icons.set(id, normalizeBookingMarkerIcons(result[id]));
+          icons.set(id, normalizeBookingMarkerIcons(result.icons[id]));
         }
         setMarkerIconsByBookingId(icons);
+        setMarkerColorsByBookingId(new Map([...visibleIds].map(id => [id, normalizeBookingMarkerColor(result.colors[id])])));
       }).catch(() => {
         // Picking operations remain usable without optional markers.
       });
@@ -449,6 +455,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
 
             {vehicleOrders.map((order, index) => {
               const orderProgress = progress(order.checklist);
+              const markerColor = markerColorsByBookingId.get(order.booking.id);
               const itemGroups = checklistGroups(order.booking, order.checklist);
               const isOpen = Boolean(expanded[order.booking.id]);
               const optionEntry = optionState?.date === date ? optionState.byStopId.get(order.stop.id) : undefined;
@@ -459,15 +466,15 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                 order.booking.booking_modifiers || [],
                 itemGroups.flatMap(group => group.additionalItems.map(item => ({
                   id: item.id,
-                  bookingItemId: String(item.booking_item_id || ""),
+                  bookingItemId: group.key,
                   inventoryItemId: String(item.inventory_item_id || ""),
-                  isAdditional: item.source === "inventory_reservation",
+                  isAdditional: true,
                   status: String(item.status || "unknown"),
                 }))),
               );
               return (
-                <View key={order.stop.id} style={styles.orderCard}>
-                  <Pressable onPress={() => setExpanded((current) => ({ ...current, [order.booking.id]: !current[order.booking.id] }))} style={styles.orderSummary}>
+                <View key={order.stop.id} style={[styles.orderCard, markerColor ? { borderWidth: 1, borderColor: markerColor + "45" } : null]}>
+                  <Pressable onPress={() => setExpanded((current) => ({ ...current, [order.booking.id]: !current[order.booking.id] }))} style={[styles.orderSummary, markerColor ? { backgroundColor: markerColor + "18" } : null]}>
                     <View style={styles.sequence}><Text style={styles.sequenceText}>{index + 1}</Text></View>
                     <View style={styles.orderCopy}>
                       <Text style={styles.orderTitle} numberOfLines={2}>{customerName(order.booking)} · {bookingLabel(order.booking)}</Text>

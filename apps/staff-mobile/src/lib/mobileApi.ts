@@ -1012,15 +1012,18 @@ export async function loadDriverRouteOptionDetailsFromMobile(date: string, expec
   return result.data;
 }
 
-export async function loadAdminRouteMarkerIconsFromMobile(date: string, expectedActorId: string): Promise<Record<string, unknown>> {
+export type MobileAdminMarkers = { icons: Record<string, unknown>; colors: Record<string, unknown> };
+
+export async function loadAdminRouteMarkerIconsFromMobile(date: string, expectedActorId: string): Promise<MobileAdminMarkers> {
   const result = await authenticatedFetch<{
     success: true;
     data: Record<string, unknown>;
+    markerColors?: Record<string, unknown>;
   }>(`/api/admin/mobile/routes/marker-icons?date=${encodeURIComponent(date)}`, {
     method: "GET",
   }, expectedActorId);
-  if (!result.success) return {};
-  return result.data?.data || {};
+  if (!result.success) return { icons: {}, colors: {} };
+  return { icons: result.data?.data || {}, colors: result.data?.markerColors || {} };
 }
 
 export async function loadAdminRouteOptionDetailsFromMobile(date: string, expectedActorId: string): Promise<Record<string, { bookingId: string; details: unknown }>> {
@@ -1032,15 +1035,16 @@ export async function loadAdminRouteOptionDetailsFromMobile(date: string, expect
   return result.data?.data || {};
 }
 
-export async function loadAdminPickingMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+export async function loadAdminPickingMarkerIconsFromMobile(date: string): Promise<MobileAdminMarkers> {
   const result = await authenticatedFetch<{
     success: true;
     data: Record<string, unknown>;
+    markerColors?: Record<string, unknown>;
   }>(`/api/admin/mobile/inventory/picking/marker-icons?date=${encodeURIComponent(date)}`, {
     method: "GET",
   });
-  if (!result.success) return {};
-  return result.data?.data || {};
+  if (!result.success) return { icons: {}, colors: {} };
+  return { icons: result.data?.data || {}, colors: result.data?.markerColors || {} };
 }
 
 export async function loadAdminPickingOptionDetailsFromMobile(date: string): Promise<{
@@ -1098,7 +1102,7 @@ export async function loadAdminBookingsFromMobile(params?: { eventDate?: string;
   };
 }
 
-export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly string[]) {
+export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly string[], markerMode: "bookings" | "calendar" = "bookings") {
   const initialSession = await supabase.auth.getSession();
   const expectedActorId = initialSession.data.session?.user.id;
   if (initialSession.error || !expectedActorId) return [];
@@ -1107,7 +1111,7 @@ export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly str
   const chunks: string[][] = [];
   for (let offset = 0; offset < ids.length; offset += 50) chunks.push(ids.slice(offset, offset + 50));
 
-  type MarkerRow = { id: string; markerIcons?: unknown };
+  type MarkerRow = { id: string; markerIcons?: unknown; markerColor?: unknown };
   const rows: MarkerRow[] = [];
 
   // Limit parallel requests, and keep successful batches if another fails.
@@ -1117,7 +1121,7 @@ export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly str
         const result = await authenticatedFetch<{
           success: true;
           data: { bookings: MarkerRow[] };
-        }>(`/api/admin/mobile/bookings/list?markerBookingIds=${encodeURIComponent(chunk.join(","))}`, {
+        }>(`/api/admin/mobile/bookings/list?markerBookingIds=${encodeURIComponent(chunk.join(","))}&markerMode=${markerMode}`, {
           method: "GET",
         }, expectedActorId);
         if (!result.success || !Array.isArray(result.data?.data?.bookings)) return [];

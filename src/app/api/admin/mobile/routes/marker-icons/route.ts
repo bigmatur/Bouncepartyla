@@ -1,3 +1,4 @@
+import { loadBookingMarkerColors } from "@/lib/booking/booking-marker-colors";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
@@ -93,8 +94,11 @@ async function getRouteData(request: Request) {
     .filter((id): id is string => typeof id === "string" && Boolean(id)))];
   if (!ids.length) return NextResponse.json({ success: true, data: {} });
 
+  let markerColors: Record<string, string | undefined> = {};
   try {
     const service = createServiceClient();
+    const colors = await loadBookingMarkerColors(service, ids, "routes", auth.access.can("bookings.view_internal_notes"));
+    markerColors = Object.fromEntries(stops.filter(stop => colors.has(String(stop.booking_id))).map(stop => [String(stop.id), colors.get(String(stop.booking_id))]));
     const inputs: BookingMarkerInput[] = [];
     for (let i = 0; i < ids.length; i += 100) {
       const result = await service.from("bookings")
@@ -106,13 +110,14 @@ async function getRouteData(request: Request) {
     const resolved = await loadBookingMarkerIcons(service, inputs);
     return NextResponse.json({
       success: true,
+      markerColors,
       data: Object.fromEntries(stops
         .filter(stop => typeof stop.booking_id === "string" && Boolean(stop.booking_id))
         .map(stop => [String(stop.id), resolved.byBookingId.get(String(stop.booking_id)) || []])),
     });
   } catch {
     console.warn("[booking-marker-icons] admin route marker lookup unavailable");
-    return NextResponse.json({ success: true, data: {} });
+    return NextResponse.json({ success: true, data: {}, markerColors });
   }
 }
 

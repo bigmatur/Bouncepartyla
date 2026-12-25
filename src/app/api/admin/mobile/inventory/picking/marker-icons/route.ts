@@ -1,3 +1,4 @@
+import { loadBookingMarkerColors } from "@/lib/booking/booking-marker-colors";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
@@ -92,6 +93,7 @@ export async function GET(request: Request) {
     .filter((id): id is string => typeof id === "string" && Boolean(id)))];
   if (!ids.length) return NextResponse.json({ success: true, data: {} });
 
+  let markerColors: Record<string, string> = {};
   try {
     const visibleIds: string[] = [];
     for (let i = 0; i < ids.length; i += 100) {
@@ -105,6 +107,8 @@ export async function GET(request: Request) {
     if (!visibleIds.length) return NextResponse.json({ success: true, data: {} });
 
     const service = createServiceClient();
+    const colors = await loadBookingMarkerColors(service, visibleIds, "picking");
+    markerColors = Object.fromEntries(colors);
     const inputs: BookingMarkerInput[] = [];
     for (let i = 0; i < visibleIds.length; i += 100) {
       const result = await service.from("bookings")
@@ -116,10 +120,11 @@ export async function GET(request: Request) {
     const resolved = await loadBookingMarkerIcons(service, inputs);
     return NextResponse.json({
       success: true,
+      markerColors,
       data: Object.fromEntries(visibleIds.map(id => [id, resolved.byBookingId.get(id) || []])),
     });
   } catch {
     console.warn("[booking-marker-icons] picking marker lookup unavailable");
-    return NextResponse.json({ success: true, data: {} });
+    return NextResponse.json({ success: true, data: {}, markerColors });
   }
 }

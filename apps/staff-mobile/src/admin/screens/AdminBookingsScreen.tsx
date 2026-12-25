@@ -1,3 +1,4 @@
+import { normalizeBookingMarkerColor } from "../../lib/bookingMarkerColor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NetInfo from "@react-native-community/netinfo";
@@ -74,6 +75,7 @@ type BookingItem = {
 type MobileAdminBooking = {
   id: string;
   markerIcons?: MobileBookingMarkerIcon[];
+  markerColor?: string;
   booking_number?: string | null;
   status?: string | null;
   event_date?: string | null;
@@ -252,10 +254,11 @@ export function AdminBookingsScreen({
   const today = useMemo(localDateISO, []);
   const [bookings, setBookings] = useState<MobileAdminBooking[]>([]);
   const [markerIconsByBookingId, setMarkerIconsByBookingId] = useState(new Map<string, MobileBookingMarkerIcon[]>());
+  const [markerColorsByBookingId, setMarkerColorsByBookingId] = useState(new Map<string, string | undefined>());
   const [markerRevision, setMarkerRevision] = useState(0);
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
-  const selectedBookingWithMarkers = useMemo(() => selectedBooking ? { ...selectedBooking, markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [] } : null, [selectedBooking, markerIconsByBookingId]);
+  const selectedBookingWithMarkers = useMemo(() => selectedBooking ? { ...selectedBooking, markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [], markerColor: markerColorsByBookingId.get(selectedBooking.id) } : null, [selectedBooking, markerIconsByBookingId, markerColorsByBookingId]);
   const markerBookingIds = useMemo(() => Array.from(new Set([...bookings.map(booking => booking.id), ...(selectedBooking ? [selectedBooking.id] : [])])).sort().join(","), [bookings, selectedBooking?.id]);
   const bookingListReadsRef = useRef(createMobileReadGeneration());
   const bookingTargetReadsRef = useRef(createMobileReadGeneration());
@@ -318,10 +321,12 @@ export function AdminBookingsScreen({
   useEffect(() => {
     let active = true;
     setMarkerIconsByBookingId(new Map());
+    setMarkerColorsByBookingId(new Map());
     if (markerBookingIds) {
       void loadAdminBookingMarkersFromMobile(markerBookingIds.split(",")).then(rows => {
         if (!active) return;
         setMarkerIconsByBookingId(new Map(rows.map(row => [row.id, normalizeBookingMarkerIcons(row.markerIcons)])));
+        setMarkerColorsByBookingId(new Map(rows.map(row => [row.id, normalizeBookingMarkerColor(row.markerColor)])));
       }).catch(() => {});
     }
     return () => { active = false; };
@@ -743,7 +748,7 @@ export function AdminBookingsScreen({
             {filteredBookings.map((booking) => (
               <BookingRow
                 key={booking.id}
-                booking={{ ...booking, markerIcons: markerIconsByBookingId.get(booking.id) || [] }}
+                booking={{ ...booking, markerIcons: markerIconsByBookingId.get(booking.id) || [], markerColor: markerColorsByBookingId.get(booking.id) }}
                 showFinancials={can("bookings.view_financials")}
                 onPress={() => openBookingDirectly(booking)}
               />
@@ -821,6 +826,7 @@ function BookingRow({
       onPress={onPress}
       style={({ pressed }) => [
         styles.bookingRow,
+        booking.markerColor ? { borderColor: booking.markerColor + "45", backgroundColor: booking.markerColor + "10" } : null,
         pressed ? styles.pressed : null,
       ]}
     >
@@ -838,6 +844,7 @@ function BookingRow({
 
       <View style={styles.bookingCopy}>
         <View style={styles.bookingTopRow}>
+          {booking.markerColor ? <View style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: booking.markerColor }} /> : null}
           <Text style={styles.bookingNumber}>{bookingLabel(booking)}</Text>
           <StatusBadge status={status} />
         </View>
@@ -1687,7 +1694,7 @@ function BookingDetailsModal({
             contentContainerStyle={styles.sheetContent}
             showsVerticalScrollIndicator={false}
           >
-            <View style={styles.detailHero}>
+            <View style={[styles.detailHero, booking.markerColor ? { borderLeftWidth: 5, borderLeftColor: booking.markerColor } : null]}>
               <View style={styles.detailHeroTop}>
                 <StatusBadge status={String(booking.status || "").toLowerCase()} />
                 <Text style={styles.detailHeroTotal}>{money(booking.total_amount)}</Text>
