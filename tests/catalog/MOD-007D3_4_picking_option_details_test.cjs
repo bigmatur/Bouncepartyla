@@ -186,7 +186,12 @@ async function main(){
  assert.match(mobile,/markerVersion !== markerLoadVersion.current \|\| !result/);
  assert.match(mobile,/optionState\?\.date === date/);
  assert.match(mobile,/entry\?\.bookingId === order.booking.id/);
- assert.equal((mobile.match(/<MobileOperationalOptionDetails details=/g)||[]).length,2);
+  assert.ok(mobile.includes("<MobileOperationalOptionDetails details={optionDetails} compact />"));
+  assert.ok(mobile.includes("informational.filter(row => row.bookingItemId === group.key)"));
+  assert.ok(mobile.includes("informational.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))"));
+ assert.ok(mobile.includes("attachedByRowId.get(item.id)?.map"));
+ assert.ok(mobile.includes("Inventory verification required"));
+ assert.ok(mobile.includes("partitionPickingOptions("));
  console.log("PASS: inventory.view only, verified JWT, session/RLS delivery and booking scope, cancellation/refund exclusion, exact selected stop, pagination, no early service reads, private cache policy and web/mobile UI wiring");
  console.log("NOTE: live RLS and warehouse picking regressions require staging/browser/device tests.");
 }

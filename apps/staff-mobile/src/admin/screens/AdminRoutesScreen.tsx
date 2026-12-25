@@ -165,7 +165,8 @@ function bookingLabel(stop: AdminRouteStop) {
 export function AdminRoutesScreen() {
   const [date, setDate] = useState(localDateISO);
   const [filter, setFilter] = useState<RouteFilter>("all");
-  const [stops, setStops] = useState<AdminRouteStop[]>([]);
+  const [loadedStops, setStops] = useState<AdminRouteStop[]>([]);
+  const stops = useMemo(() => loadedStops.filter(stop => stop.stop_date === date), [loadedStops, date]);
   const [markerIconsByStopId, setMarkerIconsByStopId] =
     useState(() => new Map<string, MobileBookingMarkerIcon[]>());
   const [optionDetailsByStopId, setOptionDetailsByStopId] = useState(() =>
@@ -173,7 +174,8 @@ export function AdminRoutesScreen() {
   const markerLoadVersion = useRef(0);
   useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [selectedStop, setSelectedStop] = useState<AdminRouteStop | null>(null);
-  const selectedStopWithMarkers = useMemo(() => selectedStop ? {
+  useEffect(() => { setSelectedStop(null); }, [date]);
+  const selectedStopWithMarkers = useMemo(() => selectedStop && selectedStop.stop_date === date ? {
     ...selectedStop,
     markerIcons: markerIconsByStopId.get(selectedStop.id) || [],
     optionDetails: selectedStop.stop_date === date ? optionDetailsByStopId.get(selectedStop.id) || [] : [],
@@ -186,7 +188,13 @@ export function AdminRoutesScreen() {
   const loadStops = useCallback(async () => {
     setError("");
     const markerVersion = ++markerLoadVersion.current;
+    setMarkerIconsByStopId(new Map());
     setOptionDetailsByStopId(new Map());
+
+    const sessionResult = await supabase.auth.getSession();
+    const expectedActorId = sessionResult.data.session?.user.id;
+    if (markerVersion !== markerLoadVersion.current) return;
+    if (sessionResult.error || !expectedActorId) throw new Error("Please sign in again.");
 
     const [result, driversResult] = await Promise.all([
       supabase
@@ -231,7 +239,9 @@ export function AdminRoutesScreen() {
         .order("name", { ascending: true }),
     ]);
 
+    const currentSession = await supabase.auth.getSession();
     if (markerVersion !== markerLoadVersion.current) return;
+    if (currentSession.error || currentSession.data.session?.user.id !== expectedActorId) return;
     if (result.error) {
       throw new Error(result.error.message);
     }
@@ -240,8 +250,10 @@ export function AdminRoutesScreen() {
     setStops(rows);
     setMarkerIconsByStopId(new Map());
     if (rows.length > 0) {
-      void loadAdminRouteOptionDetailsFromMobile(date).then(result => {
+      void loadAdminRouteOptionDetailsFromMobile(date, expectedActorId).then(async result => {
+        const currentSession = await supabase.auth.getSession();
         if (markerVersion !== markerLoadVersion.current) return;
+        if (currentSession.error || currentSession.data.session?.user.id !== expectedActorId) return;
         const details = new Map<string, MobileOperationalOptionDetail[]>();
         for (const stop of rows) {
           const entry = result[stop.id];
@@ -251,8 +263,10 @@ export function AdminRoutesScreen() {
         }
         setOptionDetailsByStopId(details);
       }).catch(() => { /* Optional enrichment must not block route operations. */ });
-      void loadAdminRouteMarkerIconsFromMobile(date).then(result => {
+      void loadAdminRouteMarkerIconsFromMobile(date, expectedActorId).then(async result => {
+        const currentSession = await supabase.auth.getSession();
         if (markerVersion !== markerLoadVersion.current) return;
+        if (currentSession.error || currentSession.data.session?.user.id !== expectedActorId) return;
         const icons = new Map<string, MobileBookingMarkerIcon[]>();
         for (const stop of rows) {
           if (stop.booking_id) icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
@@ -269,28 +283,44 @@ export function AdminRoutesScreen() {
 
   useEffect(() => {
     setLoading(true);
-    void loadStops()
+    const pending = loadStops();
+    const version = markerLoadVersion.current;
+    void pending
       .catch((loadError) => {
+        if (version !== markerLoadVersion.current) return;
         setError(
           loadError instanceof Error
             ? loadError.message
             : "Could not load routes.",
         );
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (version === markerLoadVersion.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
   }, [loadStops]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
-    void loadStops()
+    const pending = loadStops();
+    const version = markerLoadVersion.current;
+    void pending
       .catch((loadError) => {
+        if (version !== markerLoadVersion.current) return;
         setError(
           loadError instanceof Error
             ? loadError.message
             : "Could not refresh routes.",
         );
       })
-      .finally(() => setRefreshing(false));
+      .finally(() => {
+        if (version === markerLoadVersion.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      });
   }, [loadStops]);
 
   const filteredStops = useMemo(() => {
@@ -455,7 +485,7 @@ export function AdminRoutesScreen() {
             <Pressable
               onPress={() => {
                 setLoading(true);
-                void loadStops().finally(() => setLoading(false));
+                refresh();
               }}
               style={({ pressed }) => [
                 styles.retryButton,

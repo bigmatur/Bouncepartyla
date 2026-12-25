@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
+import { partitionPickingOptions } from "../../features/bookings/pickingOptionLayout";
 import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../../components/MobileOperationalOptionDetails";
 import { loadAdminPickingMarkerIconsFromMobile, loadAdminPickingOptionDetailsFromMobile } from "../../lib/mobileApi";
 import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
@@ -38,6 +39,8 @@ type Booking = {
     products?: { name?: string | null } | Array<{ name?: string | null }> | null;
   }> | null;
   booking_modifiers?: Array<{
+    id: string;
+    track_inventory?: boolean | null;
     booking_item_id?: string | null;
     inventory_item_id?: string | null;
   }> | null;
@@ -53,6 +56,7 @@ type ChecklistItem = {
   source?: string | null;
   quantity?: number | string | null;
   loaded?: boolean | null;
+  status?: string | null;
   sort_order?: number | null;
   inventory_items?: { sku?: string | null } | Array<{ sku?: string | null }> | null;
   inventory_units?: { unit_code?: string | null; serial_number?: string | null } | Array<{ unit_code?: string | null; serial_number?: string | null }> | null;
@@ -207,6 +211,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
     setError("");
     const markerVersion = ++markerLoadVersion.current;
     setOptionState(null);
+    setMarkerIconsByBookingId(new Map());
     const stopsResult = await supabase
       .from("route_stops")
       .select("id, booking_id, stop_date, scheduled_start_time, driver_name, truck_name, sort_order")
@@ -240,7 +245,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
           setup_zip,
           customers ( full_name ),
           booking_items ( id, products ( name ) ),
-          booking_modifiers ( booking_item_id, inventory_item_id )
+          booking_modifiers ( id, booking_item_id, inventory_item_id, track_inventory )
         `)
         .in("id", bookingIds)
         .not("status", "in", "(cancelled,refunded)"),
@@ -256,6 +261,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
           source,
           quantity,
           loaded,
+          status,
           sort_order,
           inventory_items ( sku ),
           inventory_units ( unit_code, serial_number )
@@ -448,6 +454,17 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
               const optionEntry = optionState?.date === date ? optionState.byStopId.get(order.stop.id) : undefined;
               const optionDetails = optionEntry?.bookingId === order.booking.id &&
                 order.stop.stop_date === date ? optionEntry.details : undefined;
+              const { informational, attachedByRowId, unmatchedStockIds } = partitionPickingOptions(
+                optionDetails,
+                order.booking.booking_modifiers || [],
+                itemGroups.flatMap(group => group.additionalItems.map(item => ({
+                  id: item.id,
+                  bookingItemId: String(item.booking_item_id || ""),
+                  inventoryItemId: String(item.inventory_item_id || ""),
+                  isAdditional: item.source === "inventory_reservation",
+                  status: String(item.status || "unknown"),
+                }))),
+              );
               return (
                 <View key={order.stop.id} style={styles.orderCard}>
                   <Pressable onPress={() => setExpanded((current) => ({ ...current, [order.booking.id]: !current[order.booking.id] }))} style={styles.orderSummary}>
@@ -464,7 +481,14 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
 
                   {isOpen ? (
                     <View style={styles.checklistArea}>
-                      <MobileOperationalOptionDetails details={optionDetails} />
+                      {unmatchedStockIds.size > 0 ? (
+                        <View style={styles.errorCard}>
+                          <Text style={styles.errorTitle}>Inventory verification required</Text>
+                          {informational.filter(row => unmatchedStockIds.has(row.id)).map(row => (
+                            <Text key={row.id} style={styles.errorText}>{row.productName || "Booking item"} — {row.groupName ? `${row.groupName}: ` : ""}{row.label}: no matching checklist item.</Text>
+                          ))}
+                        </View>
+                      ) : null}
                       {order.checklist.length > 0 ? (
                         <Pressable
                           disabled={pending !== null}
@@ -485,6 +509,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                             <View style={styles.productGroupCount}><Text style={styles.productGroupCountText}>{group.items.length + group.additionalItems.length}</Text></View>
                           </View>
                           <View style={styles.productGroupItems}>
+                            <MobileOperationalOptionDetails details={informational.filter(row => row.bookingItemId === group.key)} />
                             {group.items.map((item) => {
                               const checked = Boolean(item.loaded);
                               const unit = firstRelation(item.inventory_units);
@@ -539,6 +564,13 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                                   <View style={styles.checklistCopy}>
                                     <Text style={[styles.itemTitle, checked ? styles.itemTitleDone : null]}>{item.title || "Checklist item"}</Text>
                                     <Text style={styles.itemMeta}>{detail}</Text>
+                                    {attachedByRowId.get(item.id)?.map(option => (
+                                      <View key={option.id} style={{ marginTop: 5 }}>
+                                        {option.groupName ? <Text style={styles.itemMeta}>{option.groupName}</Text> : null}
+                                        {option.label.trim().toLowerCase() !== String(item.title || "").trim().toLowerCase() ? <Text style={styles.itemMeta}>{option.label}</Text> : null}
+                                        {option.text.trim() ? <Text style={styles.itemMeta}>Customer comment: {option.text}</Text> : null}
+                                      </View>
+                                    ))}
                                     <Text style={styles.itemType}>{String(item.item_type || item.source || "item").replace(/_/g, " ").toUpperCase()}</Text>
                                   </View>
                                 </Pressable>
@@ -548,6 +580,7 @@ export function AdminPickingScreen({ onBack }: { onBack?: () => void }) {
                         </View>
                       ))}
 
+                      <MobileOperationalOptionDetails details={informational.filter(row => !itemGroups.some(group => group.key === row.bookingItemId))} />
                       {order.checklist.length === 0 ? <Text style={styles.noItems}>No checklist items have been generated for this booking.</Text> : null}
                     </View>
                   ) : null}

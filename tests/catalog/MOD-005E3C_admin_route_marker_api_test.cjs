@@ -27,6 +27,8 @@ function query(rows,onRun){
     select(){return q;},
     eq(k,v){filters.push(r=>r[k]===v);return q;},
     in(k,v){filters.push(r=>v.includes(r[k]));if(k==="id")requested=v;return q;},
+    order(){return q;},
+    range(a,b){return Promise.resolve({error:null,data:rows.filter(r=>filters.every(f=>f(r))).slice(a,b+1)});},
     then(yes,no){if(onRun)onRun(requested);return Promise.resolve({error:null,data:rows.filter(r=>filters.every(f=>f(r)))}).then(yes,no);},
   };return q;
 }
@@ -37,7 +39,11 @@ const caller={
 const trusted={
   from(table){assert.equal(table,"bookings");return query([{id:A},{id:B},{id:C}], ids=>{reads.push(ids);assert.deepEqual(ids,[A]);});},
 };
+const helperPath=resolve(__dirname,"../../src/lib/booking/operational-option-details.ts");
+const helperModule={exports:{}};
+new Function("require","module","exports",ts.transpileModule(fs.readFileSync(helperPath,"utf8"),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText)(name=>{throw Error(name);},helperModule,helperModule.exports);
 const modules={
+  "@/lib/booking/operational-option-details":helperModule.exports,
   "next/server":{NextResponse:{json:(data,init={})=>new Response(JSON.stringify(data),init)}},
   "@supabase/supabase-js":{createClient:()=>caller},
   "@/lib/auth/access":{isStaffRole:()=>staff,getUnifiedAccess:async()=>({user:{id:id(90)},isActive:active,role:"manager",can:p=>allowed&&p==="routes.view"})},

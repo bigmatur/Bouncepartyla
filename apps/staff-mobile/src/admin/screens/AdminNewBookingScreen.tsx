@@ -1216,6 +1216,10 @@ const [
     );
 
   const submitTemporaryBooking = async () => {
+    if (!optionTextsValid) {
+      setCreateBookingError("Complete the required option text fields.");
+      return;
+    }
     if (creatingBooking || !pricing || !bootstrap) {
       return;
     }

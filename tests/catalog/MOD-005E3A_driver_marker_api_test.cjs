@@ -34,6 +34,7 @@ function query(rows, onRun = null) {
     in(k,v){ filters.push(r => v.includes(r[k])); if(k==="id") requestedIds=v; return q; },
     or(v){ assert.equal(v,"status.is.null,status.neq.cancelled"); filters.push(r => r.status!=="cancelled"); return q; },
     order(){return q;}, limit(){return q;},
+    range(a,b){return Promise.resolve({data:rows.filter(r=>filters.every(f=>f(r))).slice(a,b+1),error:null});},
     maybeSingle(){return Promise.resolve({data: rows.filter(r => filters.every(f=>f(r)))[0] || null,error:null});},
     then(yes,no){
       if(onRun) onRun(requestedIds);
@@ -63,7 +64,7 @@ const overrides = {
   "next/server":{NextResponse:{json:(data,init={}) => new Response(JSON.stringify(data),init)}},
   "@supabase/supabase-js":{createClient:()=>authClient},
   "@/lib/auth/access":{getUnifiedAccess:async()=>({
-    profileId:ID(99), isActive:enabled, can:()=>true, availableInterfaces:["driver"],driverId,
+    user:{id:uid}, profileId:ID(99), isActive:enabled, can:()=>true, availableInterfaces:["driver"],driverId,
   })},
   "@/lib/supabase/service":{createServiceClient:()=>{
     if(failService) throw new Error("unavailable");

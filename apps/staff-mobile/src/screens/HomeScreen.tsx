@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -404,7 +404,7 @@ const [
   } | null>(null);
 
   useEffect(() => {
-    if (!route?.stops.length) {
+    if (!route?.stops.length || route.date !== selectedDate) {
       setRouteMarkerState(null);
       return;
     }
@@ -413,24 +413,37 @@ const [
     // The existing route, weather and payment loaders remain independent.
     // The marker endpoint independently verifies the driver's assignment.
     setRouteMarkerState(null);
-    void loadDriverRouteMarkerIconsFromMobile(route.date).then(result => {
-      if (!current) return;
+    void (async () => {
+      const session = await supabase.auth.getSession();
+      const actorId = session.data.session?.user.id;
+      if (!current || session.error || !actorId) return;
+      const result = await loadDriverRouteMarkerIconsFromMobile(route.date, actorId);
+      const latest = await supabase.auth.getSession();
+      if (latest.error || latest.data.session?.user.id !== actorId) return;
+      if (!current || !result || result.date !== route.date ||
+          result.driverId !== route.driver.id) return;
       const icons = new Map<string, MobileBookingMarkerIcon[]>();
       for (const stop of route.stops) {
-        if (!stop.booking_id || isBreakStop(stop)) continue;
-        icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
+        if (!stop.booking_id || stop.stop_date !== route.date ||
+            stop.driver_name !== route.driver.name || isBreakStop(stop) ||
+            !["delivery", "pickup"].includes(String(stop.stop_type || "")) ||
+            ["cancelled", "canceled"].includes(String(stop.status || "").toLowerCase())) continue;
+        const entry = result.data[stop.id];
+        if (entry?.bookingId === stop.booking_id) {
+          icons.set(stop.id, normalizeBookingMarkerIcons(entry.icons));
+        }
       }
       setRouteMarkerState({ route, icons });
-    }).catch(() => {
+    })().catch(() => {
       // An unavailable marker endpoint cannot block driver work.
     });
 
     return () => { current = false; };
-  }, [route]);
+  }, [route, selectedDate]);
 
   // Never render a late response against a newer route snapshot.
   const markerIconsByStopId =
-    routeMarkerState && routeMarkerState.route === route
+    routeMarkerState && routeMarkerState.route === route && route?.date === selectedDate
       ? routeMarkerState.icons
       : null;
 
@@ -445,7 +458,13 @@ const [
 
     let current = true;
     // Keep custom text independent from route, markers, payments and checklist actions.
-    void loadDriverRouteOptionDetailsFromMobile(route.date).then(result => {
+    void (async () => {
+      const session = await supabase.auth.getSession();
+      const actorId = session.data.session?.user.id;
+      if (!current || session.error || !actorId) return;
+      const result = await loadDriverRouteOptionDetailsFromMobile(route.date, actorId);
+      const latest = await supabase.auth.getSession();
+      if (latest.error || latest.data.session?.user.id !== actorId) return;
       if (!current || !result || result.date !== route.date ||
           result.driverId !== route.driver.id) return;
       const details = new Map<string, MobileOperationalOptionDetail[]>();
@@ -460,7 +479,7 @@ const [
         }
       }
       setRouteOptionState({ route, details });
-    }).catch(() => {
+    })().catch(() => {
       // Missing or unavailable option-text endpoint must never block driver work.
     });
     return () => { current = false; };
@@ -577,10 +596,16 @@ const [
   const [paymentExceptionError, setPaymentExceptionError] =
     useState("");
 
+  const routeLoadVersion = useRef(0);
+  const currentRouteDateRef = useRef(selectedDate);
+  currentRouteDateRef.current = selectedDate;
+
   const loadRoute = useCallback(
     async (
       mode: "initial" | "refresh" = "initial",
     ) => {
+      if (selectedDate !== currentRouteDateRef.current) return;
+      const version = ++routeLoadVersion.current;
       if (mode === "refresh") {
         setRefreshing(true);
       } else {
@@ -590,22 +615,33 @@ const [
       setError("");
 
       try {
-        setRoute(
-          await loadDriverRoute(selectedDate),
-        );
+        const nextRoute = await loadDriverRoute(selectedDate);
+        if (version !== routeLoadVersion.current) return;
+        if (selectedDate !== currentRouteDateRef.current) return;
+        if (nextRoute.date !== selectedDate) {
+          throw new Error("Route date mismatch.");
+        }
+        setRoute(nextRoute);
       } catch (loadError) {
+        if (version !== routeLoadVersion.current) return;
         setError(
           loadError instanceof Error
             ? loadError.message
             : "Could not load today's route.",
         );
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (version === routeLoadVersion.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [selectedDate],
   );
+
+  useEffect(() => {
+    return () => { routeLoadVersion.current += 1; };
+  }, [selectedDate]);
 
   const loadRouteCalendar =
   useCallback(async () => {
@@ -3973,6 +4009,9 @@ useEffect(() => {
                 false
               }
             >
+              {activeStop && !isBreakStop(activeStop) ? (
+                <MobileBookingMarkerIcons icons={markerIconsByStopId?.get(activeStop.id)} size={28} />
+              ) : null}
               {activeStop && !isBreakStop(activeStop) ? (
                 <MobileOperationalOptionDetails details={optionDetailsByStopId?.get(activeStop.id)} />
               ) : null}

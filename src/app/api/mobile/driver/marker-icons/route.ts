@@ -6,6 +6,8 @@ import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/b
 
 export const dynamic = "force-dynamic";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function unauthorized(message = "Unauthorized") {
   return NextResponse.json({ success: false, error: message }, { status: 401 });
 }
@@ -52,6 +54,7 @@ async function authenticate(request: Request) {
 
   const access = await getUnifiedAccess(supabase);
   if (
+    access.user?.id !== userResult.data.user.id ||
     !access.profileId ||
     !access.isActive ||
     !access.can("preview.driver") ||
@@ -63,7 +66,7 @@ async function authenticate(request: Request) {
 
   const driverResult = await supabase
     .from("route_drivers")
-    .select("id, name")
+    .select("id, name, auth_user_id, active, deleted_at")
     .eq("id", access.driverId)
     .eq("auth_user_id", userResult.data.user.id)
     .eq("active", true)
@@ -72,14 +75,17 @@ async function authenticate(request: Request) {
     .limit(1)
     .maybeSingle();
 
-  if (driverResult.error || !driverResult.data?.name) {
+  const driver = driverResult.data;
+  if (driverResult.error || !driver || driver.id !== access.driverId ||
+      driver.auth_user_id !== userResult.data.user.id || driver.active !== true ||
+      driver.deleted_at || typeof driver.name !== "string" || !driver.name.trim()) {
     return { response: forbidden("Driver route access required.") } as const;
   }
 
-  return { supabase, driverName: driverResult.data.name } as const;
+  return { supabase, driverId: driver.id as string, driverName: driver.name as string } as const;
 }
 
-export async function GET(request: Request) {
+async function getRouteData(request: Request) {
   const auth = await authenticate(request);
   if ("response" in auth) return auth.response;
 
@@ -91,28 +97,48 @@ export async function GET(request: Request) {
     return NextResponse.json({ success: false, error: "Valid date is required." }, { status: 400 });
   }
 
+  const empty = () => NextResponse.json(params.get("includeBookingIdentity") === "1"
+    ? { success: true, driverId: auth.driverId, date, data: {} }
+    : { success: true, data: {} });
+
   // No caller-provided driver name, stop IDs or booking IDs are accepted.
   // First scope stops with both the driver's RLS client and server-verified assignment.
-  const stopsResult = await auth.supabase
-    .from("route_stops")
-    .select("id, booking_id")
-    .eq("stop_date", date)
-    .eq("driver_name", auth.driverName)
-    .in("stop_type", ["delivery", "pickup"])
-    .or("status.is.null,status.neq.cancelled");
-
-  if (stopsResult.error) {
-    return NextResponse.json({ success: false, error: "Could not load route markers." }, { status: 500 });
-  }
-
-  const stops = stopsResult.data || [];
-  const bookingIds = [...new Set(stops
-    .map(stop => stop.booking_id)
-    .filter((id): id is string => typeof id === "string" && Boolean(id)))];
-
-  if (!bookingIds.length) return NextResponse.json({ success: true, data: {} });
-
   try {
+    const scoped = new Map<string, { id: string; booking_id: string }>();
+    for (let offset = 0; offset < 10000; offset += 500) {
+      const page = await auth.supabase.from("route_stops")
+        .select("id, booking_id, stop_date, stop_type, status, driver_name")
+        .eq("stop_date", date)
+        .eq("driver_name", auth.driverName)
+        .in("stop_type", ["delivery", "pickup"])
+        .order("id", { ascending: true })
+        .range(offset, offset + 499);
+      if (page.error) {
+        if (params.get("includeBookingIdentity") === "1") return empty();
+        return NextResponse.json({ success: false, error: "Could not load route markers." }, { status: 500 });
+      }
+      const rows = page.data || [];
+      for (const stop of rows) {
+        if (typeof stop.id !== "string" || !UUID.test(stop.id) ||
+            typeof stop.booking_id !== "string" || !UUID.test(stop.booking_id) ||
+            stop.stop_date !== date || stop.driver_name !== auth.driverName ||
+            !["delivery", "pickup"].includes(stop.stop_type) ||
+            ["cancelled", "canceled"].includes(String(stop.status || "").toLowerCase())) continue;
+        if (scoped.has(stop.id) && scoped.get(stop.id)?.booking_id !== stop.booking_id) {
+          throw new Error("Inconsistent stop scope");
+        }
+        scoped.set(stop.id, { id: stop.id, booking_id: stop.booking_id });
+      }
+      if (rows.length < 500) break;
+      if (offset === 9500) throw new Error("Driver option scope exceeds limit");
+    }
+    const stops = [...scoped.values()];
+    const bookingIds = [...new Set(stops
+      .map(stop => stop.booking_id)
+      .filter((id): id is string => typeof id === "string" && Boolean(id)))];
+
+    if (!bookingIds.length) return empty();
+
     // Only the booking IDs found above may reach the trusted catalog reader.
     // Never return raw booking/option rows or financial/customer information.
     const service = createServiceClient();
@@ -129,9 +155,23 @@ export async function GET(request: Request) {
     const entries = stops
       .filter(stop => typeof stop.booking_id === "string" && Boolean(stop.booking_id))
       .map(stop => [String(stop.id), resolved.byBookingId.get(String(stop.booking_id)) || []] as const);
+    if (params.get("includeBookingIdentity") === "1") {
+      const data = Object.fromEntries(stops.map(stop => [stop.id, {
+        bookingId: stop.booking_id,
+        icons: resolved.byBookingId.get(stop.booking_id) || [],
+      }]));
+      return NextResponse.json({ success: true, driverId: auth.driverId, date, data });
+    }
     return NextResponse.json({ success: true, data: Object.fromEntries(entries) });
   } catch {
     console.warn("[booking-marker-icons] assigned driver marker lookup unavailable");
-    return NextResponse.json({ success: true, data: {} });
+    return empty();
   }
+}
+
+export async function GET(request: Request) {
+  const response = await getRouteData(request);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  response.headers.set("Vary", "Authorization");
+  return response;
 }

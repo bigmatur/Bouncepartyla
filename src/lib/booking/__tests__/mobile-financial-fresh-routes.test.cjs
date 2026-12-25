@@ -30,14 +30,15 @@ function loadRoute(relativePath, options = {}) {
     },
   };
   const modules = {
-    "@/lib/booking/booking-marker-icons": { loadBookingMarkerIcons: async () => ({ byBookingId: new Map() }) },
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
-    "@supabase/supabase-js": { createClient: () => ({ auth: { getUser: async () => ({ data: { user: {} }, error: null }) } }) },
+    "@supabase/supabase-js": { createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: "staff-test-user" } }, error: null }) } }) },
     "@/lib/auth/access": {
-      getUnifiedAccess: async () => ({ user: {}, isActive: true, role: "admin", can: () => true }),
+      getUnifiedAccess: async () => ({ user: { id: "staff-test-user" }, isActive: true, role: "admin", can: () => true }),
       isStaffRole: () => true,
     },
     "@/lib/supabase/service": { createServiceClient: () => service },
+    "@/lib/booking/operational-option-details": { loadOperationalOptionDetails: () => { throw new Error("Unexpected option lookup in financial API"); } },
+    "@/lib/booking/booking-marker-icons": { loadBookingMarkerIcons: () => { throw new Error("Unexpected marker lookup in financial API"); } },
   };
   const exports = {};
   vm.runInNewContext(js, {

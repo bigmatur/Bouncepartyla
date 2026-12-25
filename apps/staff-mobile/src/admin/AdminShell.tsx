@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
   SafeAreaView,
@@ -9,6 +9,11 @@ import {
 } from "react-native";
 
 import type { MobileAccess } from "../lib/mobileAccess";
+import {
+  consumeBookingOpenRequest,
+  createNextBookingOpenRequest,
+  type BookingOpenRequest,
+} from "./bookingOpenRequestLifecycle";
 
 import { AdminDashboardScreen } from "./screens/AdminDashboardScreen";
 import { AdminBookingsScreen } from "./screens/AdminBookingsScreen";
@@ -85,7 +90,30 @@ export function AdminShell({
   }>({});
   const [messengerOpen, setMessengerOpen] = useState(false);
   const [moreTarget, setMoreTarget] = useState<"menu" | "notifications">("menu");
-  const [bookingTarget, setBookingTarget] = useState<string | null>(null);
+  const [bookingOpenRequest, setBookingOpenRequest] =
+    useState<BookingOpenRequest | null>(null);
+  const bookingOpenRequestTokenRef = useRef(0);
+
+  const handleBookingOpenRequestConsumed = useCallback((token: number) => {
+    setBookingOpenRequest((current) =>
+      consumeBookingOpenRequest(current, token),
+    );
+  }, []);
+
+  const queueBookingOpenRequest = (bookingId: string) => {
+    const next = createNextBookingOpenRequest(
+      bookingOpenRequestTokenRef.current,
+      bookingId,
+    );
+
+    if (!next.request) {
+      return;
+    }
+
+    bookingOpenRequestTokenRef.current = next.nextToken;
+    setBookingOpenRequest(next.request);
+    setTab("bookings");
+  };
 
   useEffect(() => {
     if (!visibleTabs.some((item) => item.key === tab)) {
@@ -130,9 +158,9 @@ export function AdminShell({
           />
         ) : tab === "bookings" ? (
           <AdminBookingsScreen
-            key={bookingTarget || "bookings"}
             grantedPermissions={access.grantedPermissions}
-            initialBookingId={bookingTarget}
+            bookingOpenRequest={bookingOpenRequest}
+            onBookingOpenRequestConsumed={handleBookingOpenRequestConsumed}
           />
         ) : tab === "availability" ? (
           <AdminAvailabilityScreen
@@ -151,10 +179,7 @@ export function AdminShell({
             role={access.role}
             grantedPermissions={access.grantedPermissions}
             initialSection={moreTarget}
-            onOpenBooking={(bookingId) => {
-              setBookingTarget(bookingId);
-              setTab("bookings");
-            }}
+            onOpenBooking={queueBookingOpenRequest}
           />
         ) : (
           <ComingSoon
@@ -209,7 +234,7 @@ export function AdminShell({
               onPress={() =>
                 {
                   if (item.key === "more") setMoreTarget("menu");
-                  if (item.key === "bookings") setBookingTarget(null);
+                  setBookingOpenRequest(null);
                   setTab(item.key);
                 }
               }

@@ -19,12 +19,19 @@ import {
 } from "react-native";
 
 import { supabase } from "../../lib/supabase";
-import { loadBookingOptionDetails, type BookingOptionDetailResult } from "../../features/bookings/bookingOptionDetails";
 import MobileBookingMarkerIcons, { normalizeBookingMarkerIcons, type MobileBookingMarkerIcon } from "../../components/MobileBookingMarkerIcons";
+import { loadAdminBookingMarkersFromMobile, loadAdminBookingOptionDetailsFromMobile } from "../../lib/mobileApi";
+import MobileOperationalOptionDetails, { normalizeOperationalOptionDetails, type MobileOperationalOptionDetail } from "../../components/MobileOperationalOptionDetails";
 import { createMobileReadGeneration } from "../../lib/mobileAdminFreshReads";
 import { createMobileAdminPosCoordinator, refreshAfterTerminalOutcome } from "../../lib/mobileAdminPosCoordinator";
 import { createMobileAdminPosPendingStore } from "../../lib/mobileAdminPosPending";
 import { authEventChangesActor, createMobilePaymentOperationState, financialSnapshotsMatch, isMobilePaymentContextCurrent, type MobileAtomicOutcome, type MobileFinancialSnapshot, type MobilePendingAdminPayment } from "../../lib/mobileAdminPosContract";
+import {
+  normalizeBookingId,
+  shouldApplyResolvedBookingRequest,
+  shouldIgnoreBookingOpenRequest,
+  type BookingOpenRequest,
+} from "../bookingOpenRequestLifecycle";
 import {
   addBookingPaymentFromMobile,
   cancelAtomicMobileAdminPosPayment,
@@ -35,7 +42,6 @@ import {
   loadFreshAdminBookingFinancialSnapshotFromMobile,
   loadAdminBookingPaymentsFromMobile,
   cancelBookingFromMobile,
-  loadAdminBookingsFromMobile,
   loadBookingDiscountSettingsFromMobile,
   loadBookingPaymentSettingsFromMobile,
   setBookingArchivedFromMobile,
@@ -234,42 +240,96 @@ function isInactiveStatus(value: string | null | undefined) {
 
 export function AdminBookingsScreen({
   grantedPermissions = [],
-  initialBookingId,
+  bookingOpenRequest,
+  onBookingOpenRequestConsumed,
 }: {
   grantedPermissions?: string[];
-  initialBookingId?: string | null;
+  bookingOpenRequest?: BookingOpenRequest | null;
+  onBookingOpenRequestConsumed?: (token: number) => void;
 }) {
   const can = (permission: string) =>
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
   const today = useMemo(localDateISO, []);
   const [bookings, setBookings] = useState<MobileAdminBooking[]>([]);
-  const [markerIconsByBookingId, setMarkerIconsByBookingId] =
-    useState(() => new Map<string, MobileBookingMarkerIcon[]>());
-  const markerLoadVersion = useRef(0);
-
-  useEffect(() => () => {
-    markerLoadVersion.current += 1;
-  }, []);
+  const [markerIconsByBookingId, setMarkerIconsByBookingId] = useState(new Map<string, MobileBookingMarkerIcon[]>());
+  const [markerRevision, setMarkerRevision] = useState(0);
   const [selectedBooking, setSelectedBooking] =
     useState<MobileAdminBooking | null>(null);
-  const selectedBookingWithMarkers = useMemo(
-    () => selectedBooking ? {
-      ...selectedBooking,
-      markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [],
-    } : null,
-    [selectedBooking, markerIconsByBookingId],
-  );
+  const selectedBookingWithMarkers = useMemo(() => selectedBooking ? { ...selectedBooking, markerIcons: markerIconsByBookingId.get(selectedBooking.id) || [] } : null, [selectedBooking, markerIconsByBookingId]);
+  const markerBookingIds = useMemo(() => Array.from(new Set([...bookings.map(booking => booking.id), ...(selectedBooking ? [selectedBooking.id] : [])])).sort().join(","), [bookings, selectedBooking?.id]);
   const bookingListReadsRef = useRef(createMobileReadGeneration());
+  const bookingTargetReadsRef = useRef(createMobileReadGeneration());
+  const lastConsumedOpenRequestTokenRef = useRef(0);
+  const latestOpenRequestTokenRef = useRef(0);
+  const dismissedOpenRequestTokenRef = useRef(0);
+  const activeOpenRequestTokenRef = useRef(0);
   const [filter, setFilter] = useState<BookingFilter>("active");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
+  const consumeOpenRequest = useCallback(
+    (token: number) => {
+      lastConsumedOpenRequestTokenRef.current = Math.max(
+        lastConsumedOpenRequestTokenRef.current,
+        token,
+      );
+      onBookingOpenRequestConsumed?.(token);
+    },
+    [onBookingOpenRequestConsumed],
+  );
+
+  const openBookingFromRequest = useCallback(
+    (booking: MobileAdminBooking, token: number) => {
+      activeOpenRequestTokenRef.current = token;
+      setSelectedBooking(booking);
+      consumeOpenRequest(token);
+    },
+    [consumeOpenRequest],
+  );
+
+  const cancelPendingBookingOpen = useCallback(() => {
+    bookingTargetReadsRef.current.invalidate();
+    const token = Math.max(
+      latestOpenRequestTokenRef.current,
+      bookingOpenRequest?.token ?? 0,
+    );
+    dismissedOpenRequestTokenRef.current = Math.max(
+      dismissedOpenRequestTokenRef.current,
+      token,
+    );
+    if (token > lastConsumedOpenRequestTokenRef.current) {
+      consumeOpenRequest(token);
+    }
+    activeOpenRequestTokenRef.current = 0;
+  }, [bookingOpenRequest, consumeOpenRequest]);
+
+  const openBookingDirectly = useCallback((booking: MobileAdminBooking) => {
+    cancelPendingBookingOpen();
+    setSelectedBooking(booking);
+  }, [cancelPendingBookingOpen]);
+
+  const closeBooking = useCallback(() => {
+    cancelPendingBookingOpen();
+    setSelectedBooking(null);
+  }, [cancelPendingBookingOpen]);
+
+  useEffect(() => {
+    let active = true;
+    setMarkerIconsByBookingId(new Map());
+    if (markerBookingIds) {
+      void loadAdminBookingMarkersFromMobile(markerBookingIds.split(",")).then(rows => {
+        if (!active) return;
+        setMarkerIconsByBookingId(new Map(rows.map(row => [row.id, normalizeBookingMarkerIcons(row.markerIcons)])));
+      }).catch(() => {});
+    }
+    return () => { active = false; };
+  }, [markerBookingIds, markerRevision]);
+
   const loadBookings = useCallback(async () => {
     const read = bookingListReadsRef.current.begin();
     setError("");
-    const markerVersion = ++markerLoadVersion.current;
 
     const result = await supabase
       .from("bookings")
@@ -322,28 +382,10 @@ export function AdminBookingsScreen({
       throw new Error(result.error.message);
     }
 
-    if (!bookingListReadsRef.current.isCurrent(read) || markerVersion !== markerLoadVersion.current) return;
-
-    const rows = (result.data || []) as MobileAdminBooking[];
-    setBookings(rows);
-    setMarkerIconsByBookingId(new Map());
-
-    // Markers are optional enrichment only. Do not replace RLS-scoped booking
-    // rows, payment fields, or other existing data with this API response.
-    if (!rows.length) return;
-    const visibleIds = new Set(rows.map(row => row.id));
-    void loadAdminBookingsFromMobile().then(markerResult => {
-      if (!bookingListReadsRef.current.isCurrent(read) || markerVersion !== markerLoadVersion.current || !markerResult.success) return;
-      const resolved = new Map<string, MobileBookingMarkerIcon[]>();
-      for (const row of markerResult.data.bookings || []) {
-        if (row && visibleIds.has(row.id)) {
-          resolved.set(row.id, normalizeBookingMarkerIcons(row.markerIcons));
-        }
-      }
-      setMarkerIconsByBookingId(resolved);
-    }).catch(() => {
-      // The main bookings list remains usable if marker enrichment fails.
-    });
+    if (bookingListReadsRef.current.isCurrent(read)) {
+      setBookings((result.data || []) as MobileAdminBooking[]);
+      setMarkerRevision(current => current + 1);
+    }
   }, []);
 
   useEffect(() => {
@@ -359,10 +401,148 @@ export function AdminBookingsScreen({
   }, [loadBookings]);
 
   useEffect(() => {
-    if (!initialBookingId || selectedBooking) return;
-    const match = bookings.find((booking) => booking.id === initialBookingId);
-    if (match) setSelectedBooking(match);
-  }, [bookings, initialBookingId, selectedBooking]);
+    if (!bookingOpenRequest) {
+      return;
+    }
+
+    const requestToken = bookingOpenRequest.token;
+    const requestedBookingId = normalizeBookingId(bookingOpenRequest.bookingId);
+    latestOpenRequestTokenRef.current = Math.max(
+      latestOpenRequestTokenRef.current,
+      requestToken,
+    );
+
+    if (!requestedBookingId) {
+      consumeOpenRequest(requestToken);
+      return;
+    }
+
+    if (
+      shouldIgnoreBookingOpenRequest(
+        requestToken,
+        lastConsumedOpenRequestTokenRef.current,
+      )
+    ) {
+      return;
+    }
+
+    const match = bookings.find((booking) => booking.id === requestedBookingId);
+    if (match) {
+      openBookingFromRequest(match, requestToken);
+      return;
+    }
+
+    const read = bookingTargetReadsRef.current.begin();
+    let active = true;
+
+    const loadMissingBooking = async () => {
+      try {
+        const result = await supabase
+          .from("bookings")
+          .select(`
+            id,
+            booking_number,
+            status,
+            event_date,
+            event_start_time,
+            event_end_time,
+            setup_address,
+            setup_city,
+            setup_state,
+            setup_zip,
+            internal_notes,
+            subtotal,
+            delivery_fee,
+            tax_rate,
+            tax_amount,
+            total_amount,
+            deposit_amount,
+            amount_paid,
+            balance_due,
+            discount_amount,
+            payment_status,
+            archived_at,
+            customers (
+              id,
+              full_name,
+              phone,
+              email
+            ),
+            booking_items (
+              id,
+              quantity,
+              unit_price,
+              subtotal,
+              products (
+                id,
+                name,
+                image_url
+              )
+            )
+          `)
+          .eq("id", requestedBookingId)
+          .limit(1);
+
+        if (result.error) {
+          throw new Error(result.error.message);
+        }
+
+        if (!active) {
+          return;
+        }
+
+        if (
+          !shouldApplyResolvedBookingRequest({
+            requestToken,
+            lastConsumedToken: lastConsumedOpenRequestTokenRef.current,
+            latestRequestToken: latestOpenRequestTokenRef.current,
+            dismissedRequestToken: dismissedOpenRequestTokenRef.current,
+            readIsCurrent: bookingTargetReadsRef.current.isCurrent(read),
+          })
+        ) {
+          return;
+        }
+
+        const resolvedBooking = ((result.data || [])[0] || null) as MobileAdminBooking | null;
+
+        if (!resolvedBooking) {
+          consumeOpenRequest(requestToken);
+          Alert.alert("Booking unavailable", "This booking could not be found or is no longer accessible.");
+          return;
+        }
+
+        setBookings((current) =>
+          current.some((booking) => booking.id === resolvedBooking.id)
+            ? current
+            : [resolvedBooking, ...current],
+        );
+        openBookingFromRequest(resolvedBooking, requestToken);
+      } catch {
+        if (
+          active &&
+          shouldApplyResolvedBookingRequest({
+            requestToken,
+            lastConsumedToken: lastConsumedOpenRequestTokenRef.current,
+            latestRequestToken: latestOpenRequestTokenRef.current,
+            dismissedRequestToken: dismissedOpenRequestTokenRef.current,
+            readIsCurrent: bookingTargetReadsRef.current.isCurrent(read),
+          })
+        ) {
+          consumeOpenRequest(requestToken);
+          Alert.alert(
+            "Could not open booking",
+            "Please try opening this booking again.",
+          );
+        }
+      }
+    };
+
+    void loadMissingBooking();
+
+    return () => {
+      active = false;
+    };
+  }, [bookings, bookingOpenRequest, consumeOpenRequest, openBookingFromRequest]);
 
   const refresh = useCallback(() => {
     setRefreshing(true);
@@ -565,7 +745,7 @@ export function AdminBookingsScreen({
                 key={booking.id}
                 booking={{ ...booking, markerIcons: markerIconsByBookingId.get(booking.id) || [] }}
                 showFinancials={can("bookings.view_financials")}
-                onPress={() => setSelectedBooking(booking)}
+                onPress={() => openBookingDirectly(booking)}
               />
             ))}
           </View>
@@ -575,8 +755,10 @@ export function AdminBookingsScreen({
       <BookingDetailsModal
         booking={selectedBookingWithMarkers}
         grantedPermissions={grantedPermissions}
-        onClose={() => setSelectedBooking(null)}
+        onClose={closeBooking}
+        optionRevision={markerRevision}
         onBookingChanged={(nextBooking) => {
+          setMarkerRevision(current => current + 1);
           bookingListReadsRef.current.invalidate();
           setSelectedBooking((current) => current && current.id === nextBooking.id ? nextBooking : current);
           setBookings((current) =>
@@ -663,7 +845,7 @@ function BookingRow({
         <Text style={styles.productTitle} numberOfLines={1}>
           {productSummary(booking)}
         </Text>
-          <MobileBookingMarkerIcons icons={booking.markerIcons} size={20} maxItems={6} />
+        <MobileBookingMarkerIcons icons={booking.markerIcons} size={20} maxItems={6} />
 
         <Text style={styles.customerText} numberOfLines={1}>
           {customer?.full_name || "Customer"}
@@ -734,33 +916,18 @@ function StatusBadge({ status }: { status: string }) {
 
 function BookingDetailsModal({
   booking,
+  optionRevision,
   grantedPermissions,
   onClose,
   onBookingChanged,
 }: {
   booking: MobileAdminBooking | null;
+  optionRevision: number;
   grantedPermissions: string[];
   onClose: () => void;
   onBookingChanged: (booking: MobileAdminBooking) => void;
 }) {
-  const [optionDetailsState, setOptionDetailsState] = useState<{
-    bookingId: string;
-    result: BookingOptionDetailResult;
-  } | null>(null);
-  const optionDetailsAllowed = grantedPermissions.includes("bookings.view");
-
-  useEffect(() => {
-    let active = true;
-    const bookingId = booking?.id;
-    setOptionDetailsState(null);
-    if (bookingId && optionDetailsAllowed) {
-      void loadBookingOptionDetails(supabase, bookingId).then(result => {
-        if (active) setOptionDetailsState({ bookingId, result });
-      });
-    }
-    return () => { active = false; };
-  }, [booking?.id, optionDetailsAllowed]);
-
+  const [optionState, setOptionState] = useState<{ bookingId: string; actorId: string; revision: number; details: MobileOperationalOptionDetail[]; unavailable: boolean } | null>(null);
   const [savingArchive, setSavingArchive] = useState(false);
   const [savingCancel, setSavingCancel] = useState(false);
   const [cancellationReason, setCancellationReason] = useState("");
@@ -809,6 +976,25 @@ function BookingDetailsModal({
       cancel: async (pending, actor) => { await assertCurrent(pending, actor); const result = await cancelAtomicMobileAdminPosPayment(pending, actor, "cancelled_in_mobile_pos_recovery_ui"); if (!result.success) throw new Error(result.error); return result.data; },
     });
   }, [pendingStore]);
+
+  const optionBookingId = booking?.id || null;
+  const optionDetailsAllowed = grantedPermissions.includes("bookings.view");
+  const currentOptionState = optionDetailsAllowed && optionState && optionState.bookingId === optionBookingId && optionState.actorId === actorId && optionState.revision === optionRevision ? optionState : null;
+  const optionDetails = currentOptionState?.details || [];
+  const unlinkedOptions = optionDetails.filter(detail => !detail.bookingItemId || !(booking?.booking_items || []).some(item => item.id === detail.bookingItemId));
+  useEffect(() => {
+    let active = true;
+    setOptionState(null);
+    if (!actorId || !optionBookingId || !optionDetailsAllowed) return;
+    const identity = { bookingId: optionBookingId, actorId, revision: optionRevision };
+    void loadAdminBookingOptionDetailsFromMobile(optionBookingId, actorId).then(result => {
+      if (!active || actorRef.current !== actorId || bookingRef.current !== optionBookingId) return;
+      setOptionState({ ...identity, details: normalizeOperationalOptionDetails(result?.details), unavailable: !result || (Array.isArray(result.details) && result.details.length > 600) });
+    }).catch(() => {
+      if (active && actorRef.current === actorId && bookingRef.current === optionBookingId) setOptionState({ ...identity, details: [], unavailable: true });
+    });
+    return () => { active = false; };
+  }, [actorId, optionBookingId, optionRevision, optionDetailsAllowed]);
 
   const [discountEditorOpen, setDiscountEditorOpen] = useState(false);
   const [discountSettings, setDiscountSettings] =
@@ -942,11 +1128,6 @@ function BookingDetailsModal({
   }, [booking?.id]);
 
   if (!booking) return null;
-
-  const optionDetails = optionDetailsAllowed && optionDetailsState?.bookingId === booking.id
-    ? optionDetailsState.result : null;
-  const exactItemIds = new Set((booking.booking_items || []).map(item => item.id).filter(Boolean));
-  const unlinkedOptionTexts = (optionDetails?.details || []).filter(row => !exactItemIds.has(row.bookingItemId));
 
   const can = (permission: string) =>
     grantedPermissions.length === 0 || grantedPermissions.includes(permission);
@@ -1589,33 +1770,16 @@ function BookingDetailsModal({
                           {money(item.subtotal || item.unit_price || 0)}
                         </Text>
                       </View>
-                      {(optionDetails?.details || []).filter(row => Boolean(item.id) && row.bookingItemId === item.id).map(row => (
-                        <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
-                          <Text style={styles.productDetailName}>{row.label}</Text>
-                          <Text style={styles.notesText} selectable>{row.text}</Text>
-                        </View>
-                      ))}
+                      <MobileOperationalOptionDetails details={optionDetails.filter(detail => Boolean(detail.bookingItemId) && detail.bookingItemId === item.id)} />
                     </View>
                   );
                 })
               ) : (
                 <Text style={styles.emptyProducts}>No products recorded.</Text>
               )}
-              {unlinkedOptionTexts.length > 0 ? (
-                <View>
-                  <View style={styles.detailDivider} />
-                  <Text style={styles.productDetailName}>Option details without a linked item</Text>
-                  {unlinkedOptionTexts.map(row => (
-                    <View key={row.id} style={{ paddingTop: 6, paddingBottom: 4 }}>
-                      <Text style={styles.productDetailMeta}>{row.label}</Text>
-                      <Text style={styles.notesText} selectable>{row.text}</Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-              {optionDetails?.unavailable ? (
-                <Text style={styles.notesText}>Some option details are unavailable.</Text>
-              ) : null}
+              <MobileOperationalOptionDetails details={unlinkedOptions} />
+              {currentOptionState?.unavailable ? <Text style={styles.emptyProducts}>Some option details are unavailable.</Text> : null}
+              {optionDetailsAllowed && actorId && !currentOptionState ? <Text style={styles.emptyProducts}>Loading option details...</Text> : null}
             </View>
 
             {canViewFinancials ? (

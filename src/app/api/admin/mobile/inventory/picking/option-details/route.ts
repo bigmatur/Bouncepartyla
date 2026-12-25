@@ -87,6 +87,7 @@ export async function GET(request: Request) {
   }
 
   // The date is the only input. Booking and stop identity comes from RLS reads.
-  const data = await loadPickingOperationalOptionDetails(auth.supabase, createServiceClient, date);
+  const includeAllOptions = new URL(request.url).searchParams.get("includeAllOptions") === "1";
+  const data = await loadPickingOperationalOptionDetails(auth.supabase, createServiceClient, date, undefined, includeAllOptions);
   return json({ success: true, date, data });
 }

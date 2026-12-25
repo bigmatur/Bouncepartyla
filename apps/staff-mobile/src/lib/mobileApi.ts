@@ -978,18 +978,23 @@ export async function loadDriverRouteWeatherFromMobile(date: string) {
   };
 }
 
-export async function loadDriverRouteMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+export async function loadDriverRouteMarkerIconsFromMobile(date: string, expectedActorId: string): Promise<{ driverId: string; date: string; data: Record<string, { bookingId: string; icons: unknown }> } | null> {
   const result = await authenticatedFetch<{
     success: true;
-    data: Record<string, unknown>;
-  }>(`/api/mobile/driver/marker-icons?date=${encodeURIComponent(date)}`, {
+    driverId: string;
+    date: string;
+    data: Record<string, { bookingId: string; icons: unknown }>;
+  }>(`/api/mobile/driver/marker-icons?date=${encodeURIComponent(date)}&includeBookingIdentity=1`, {
     method: "GET",
-  });
-  if (!result.success) return {};
-  return result.data?.data || {};
+  }, expectedActorId);
+  if (!result.success || result.data?.success !== true ||
+      result.data.date !== date || typeof result.data.driverId !== "string" ||
+      !result.data.data || typeof result.data.data !== "object" ||
+      Array.isArray(result.data.data)) return null;
+  return result.data;
 }
 
-export async function loadDriverRouteOptionDetailsFromMobile(date: string): Promise<{
+export async function loadDriverRouteOptionDetailsFromMobile(date: string, expectedActorId: string): Promise<{
   driverId: string;
   date: string;
   data: Record<string, { bookingId: string; details: unknown }>;
@@ -999,7 +1004,7 @@ export async function loadDriverRouteOptionDetailsFromMobile(date: string): Prom
     driverId: string;
     date: string;
     data: Record<string, { bookingId: string; details: unknown }>;
-  }>(`/api/mobile/driver/option-details?date=${encodeURIComponent(date)}`, { method: "GET" });
+  }>(`/api/mobile/driver/option-details?date=${encodeURIComponent(date)}&includeAllOptions=1`, { method: "GET" }, expectedActorId);
   if (!result.success || result.data?.success !== true ||
       result.data.date !== date || typeof result.data.driverId !== "string" ||
       !result.data.data || typeof result.data.data !== "object" ||
@@ -1007,22 +1012,22 @@ export async function loadDriverRouteOptionDetailsFromMobile(date: string): Prom
   return result.data;
 }
 
-export async function loadAdminRouteMarkerIconsFromMobile(date: string): Promise<Record<string, unknown>> {
+export async function loadAdminRouteMarkerIconsFromMobile(date: string, expectedActorId: string): Promise<Record<string, unknown>> {
   const result = await authenticatedFetch<{
     success: true;
     data: Record<string, unknown>;
   }>(`/api/admin/mobile/routes/marker-icons?date=${encodeURIComponent(date)}`, {
     method: "GET",
-  });
+  }, expectedActorId);
   if (!result.success) return {};
   return result.data?.data || {};
 }
 
-export async function loadAdminRouteOptionDetailsFromMobile(date: string): Promise<Record<string, { bookingId: string; details: unknown }>> {
+export async function loadAdminRouteOptionDetailsFromMobile(date: string, expectedActorId: string): Promise<Record<string, { bookingId: string; details: unknown }>> {
   const result = await authenticatedFetch<{
     success: true;
     data: Record<string, { bookingId: string; details: unknown }>;
-  }>(`/api/admin/mobile/routes/option-details?date=${encodeURIComponent(date)}`, { method: "GET" });
+  }>(`/api/admin/mobile/routes/option-details?date=${encodeURIComponent(date)}&includeAllOptions=1`, { method: "GET" }, expectedActorId);
   if (!result.success) return {};
   return result.data?.data || {};
 }
@@ -1046,7 +1051,7 @@ export async function loadAdminPickingOptionDetailsFromMobile(date: string): Pro
     success: true;
     date: string;
     data: Record<string, { bookingId: string; details: unknown }>;
-  }>(`/api/admin/mobile/inventory/picking/option-details?date=${encodeURIComponent(date)}`, { method: "GET" });
+  }>(`/api/admin/mobile/inventory/picking/option-details?date=${encodeURIComponent(date)}&includeAllOptions=1`, { method: "GET" });
   if (!result.success || result.data?.success !== true || result.data.date !== date ||
       !result.data.data || typeof result.data.data !== "object" ||
       Array.isArray(result.data.data)) return null;
@@ -1094,6 +1099,9 @@ export async function loadAdminBookingsFromMobile(params?: { eventDate?: string;
 }
 
 export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly string[]) {
+  const initialSession = await supabase.auth.getSession();
+  const expectedActorId = initialSession.data.session?.user.id;
+  if (initialSession.error || !expectedActorId) return [];
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const ids = [...new Set(bookingIds.filter(id => uuid.test(id)).map(id => id.toLowerCase()))];
   const chunks: string[][] = [];
@@ -1111,7 +1119,7 @@ export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly str
           data: { bookings: MarkerRow[] };
         }>(`/api/admin/mobile/bookings/list?markerBookingIds=${encodeURIComponent(chunk.join(","))}`, {
           method: "GET",
-        });
+        }, expectedActorId);
         if (!result.success || !Array.isArray(result.data?.data?.bookings)) return [];
         const allowed = new Set(chunk);
         return result.data.data.bookings.filter(row => row && allowed.has(row.id));
@@ -1121,7 +1129,17 @@ export async function loadAdminBookingMarkersFromMobile(bookingIds: readonly str
     }));
     rows.push(...batch.flat());
   }
+  const finalSession = await supabase.auth.getSession();
+  if (finalSession.error || finalSession.data.session?.user.id !== expectedActorId) return [];
   return rows;
+}
+
+export async function loadAdminBookingOptionDetailsFromMobile(bookingId: string, expectedActorId: string) {
+  const id = bookingId.toLowerCase();
+  const request = freshMobileAdminGet(`/api/admin/mobile/bookings/list?optionBookingId=${encodeURIComponent(id)}`);
+  const result = await authenticatedFetch<{ success: true; data: { bookingId: string; details: unknown } }>(request.path, request.init, expectedActorId);
+  if (!result.success || result.data?.success !== true || result.data.data?.bookingId !== id || !Array.isArray(result.data.data.details)) return null;
+  return result.data.data;
 }
 
 export type MobileAdminBookingPaymentsResult = {
