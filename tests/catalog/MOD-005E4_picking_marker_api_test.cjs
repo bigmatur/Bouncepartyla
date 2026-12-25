@@ -45,6 +45,7 @@ const modules={
   "@supabase/supabase-js":{createClient:()=>caller},
   "@/lib/auth/access":{isStaffRole:()=>staff,getUnifiedAccess:async()=>({user:{id:id(90)},isActive:active,role:"manager",can:p=>allowed&&p==="inventory.view"})},
   "@/lib/supabase/service":{createServiceClient:()=>{if(fail)throw new Error("unavailable");return trusted;}},
+  "@/lib/booking/booking-marker-colors": {loadBookingMarkerColors:async(db,ids,mode,notes)=>{assert.equal(mode,"picking");assert.notEqual(notes,true);assert.equal(db,trusted);assert.deepEqual(Array.from(ids),[A]);return new Map([[A,"#2f6fa3"]]);}},
   "@/lib/booking/booking-marker-icons":{loadBookingMarkerIcons:async(db,rows)=>{
     assert.equal(db,trusted);assert.deepEqual(rows.map(r=>r.id),[A]);
     return {byBookingId:new Map([[A,[icon]]])};
@@ -64,9 +65,9 @@ async function main(){
   reset();staff=false;assert.equal((await GET(req())).status,403);assert.equal(reads.length,0);
   reset();allowed=false;assert.equal((await GET(req())).status,403);assert.equal(reads.length,0);
   reset();assert.equal((await GET(req("2026-02-30"))).status,400);assert.equal(reads.length,0);
-  reset();assert.deepEqual(await(await GET(req())).json(),{success:true,data:{[A]:[icon]}});assert.equal(reads.length,1);
+  reset();assert.deepEqual(await(await GET(req())).json(),{success:true,data:{[A]:[icon]},markerColors:{[A]:"#2f6fa3"}});assert.equal(reads.length,1);
   reset();assert.deepEqual(await(await GET(req("2026-12-23"))).json(),{success:true,data:{}});assert.equal(reads.length,0);
-  reset();fail=true;assert.deepEqual(await(await GET(req())).json(),{success:true,data:{}});
+  reset();fail=true;assert.deepEqual(await(await GET(req())).json(),{success:true,data:{},markerColors:{}});
   console.log("PASS: inventory.view without routes.view or bookings.view, verified JWT, active staff, simulated stop and booking RLS scope, cancelled booking exclusion, date, marker-only output and fallback");
   console.log("NOTE: actual RLS and Storage require staging tests.");
 }

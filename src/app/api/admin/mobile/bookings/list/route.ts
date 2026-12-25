@@ -1,3 +1,4 @@
+import { loadBookingMarkerColors } from "@/lib/booking/booking-marker-colors";
 import { NextResponse } from "next/server";
 import { loadOperationalOptionDetails } from "@/lib/booking/operational-option-details";
 import { createClient } from "@supabase/supabase-js";
@@ -129,6 +130,10 @@ async function getBookings(request: Request) {
   }
 
   if (searchParams.has("markerBookingIds")) {
+    const markerMode = searchParams.get("markerMode") ?? "bookings";
+    if (markerMode !== "bookings" && markerMode !== "calendar") {
+      return NextResponse.json({ success: false, error: "Invalid marker mode." }, { status: 400 });
+    }
     const raw = String(searchParams.get("markerBookingIds") || "").split(",");
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (bookingId || eventDate || raw.length > 50 || raw.some(id => !uuid.test(id))) {
@@ -147,12 +152,14 @@ async function getBookings(request: Request) {
 
       const rows = ((inputs.data || []) as BookingMarkerInput[]).filter(row => ids.includes(row.id));
       const resolved = await loadBookingMarkerIcons(auth.service, rows);
+      const colors = await loadBookingMarkerColors(auth.service, rows.map(row => row.id), markerMode, auth.access.can("bookings.view_internal_notes"));
       return NextResponse.json({
         success: true,
         data: {
           bookings: rows.map(row => ({
             id: row.id,
             markerIcons: resolved.byBookingId.get(row.id) || [],
+            markerColor: colors.get(row.id) || null,
           })),
         },
       });
@@ -251,9 +258,12 @@ async function getBookings(request: Request) {
     }
   }
 
+  const colors = await loadBookingMarkerColors(auth.service, rows.map(row => row.id), "bookings", auth.access.can("bookings.view_internal_notes"));
+
   const bookings = rows.map((row: any) => ({
     ...sanitizeBooking(row, auth.access),
     markerIcons: markerIconsByBookingId.get(row.id) || [],
+    markerColor: colors.get(row.id) || null,
   }));
 
   return NextResponse.json({

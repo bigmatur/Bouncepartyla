@@ -1,3 +1,4 @@
+import { normalizeBookingMarkerColor } from "../../lib/bookingMarkerColor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
@@ -110,6 +111,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [markerIconsByBookingId, setMarkerIconsByBookingId] =
     useState(() => new Map<string, MobileBookingMarkerIcon[]>());
+  const [markerColorsByBookingId, setMarkerColorsByBookingId] = useState(() => new Map<string, string | undefined>());
   const markerLoadVersion = useRef(0);
   useEffect(() => () => {
     markerLoadVersion.current += 1;
@@ -124,6 +126,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
     setError("");
     const markerVersion = ++markerLoadVersion.current;
     setMarkerIconsByBookingId(new Map());
+    setMarkerColorsByBookingId(new Map());
     const result = await supabase
       .from("bookings")
       .select(`
@@ -148,10 +151,11 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
     const rows = (result.data || []) as Booking[];
     setBookings(rows);
     setMarkerIconsByBookingId(new Map());
+    setMarkerColorsByBookingId(new Map());
 
     if (!rows.length) return;
     const visibleIds = new Set(rows.map(row => row.id));
-    void loadAdminBookingMarkersFromMobile([...visibleIds]).then(markerRows => {
+    void loadAdminBookingMarkersFromMobile([...visibleIds], "calendar").then(markerRows => {
       if (markerVersion !== markerLoadVersion.current) return;
       const resolved = new Map<string, MobileBookingMarkerIcon[]>();
       for (const row of markerRows) {
@@ -160,6 +164,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
         }
       }
       setMarkerIconsByBookingId(resolved);
+      setMarkerColorsByBookingId(new Map(markerRows.filter(row => visibleIds.has(row.id)).map(row => [row.id, normalizeBookingMarkerColor(row.markerColor)])));
     }).catch(() => {
       // Keep the existing calendar usable without marker data.
     });
@@ -268,6 +273,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
         {view === "month" ? DAY_LABELS.map((label) => <Text key={label} style={styles.weekday}>{label}</Text>) : null}
         {visibleDates.map((date) => {
           const count = (bookingsByDate.get(date) || []).length;
+          const colors = [...new Set((bookingsByDate.get(date) || []).map(booking => markerColorsByBookingId.get(booking.id)).filter((color): color is string => Boolean(color)))];
           const inMonth = view !== "month" || parseDate(date).getMonth() === currentMonth;
           return (
             <Pressable
@@ -283,6 +289,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
                 {view === "month" ? parseDate(date).getDate() : `${DAY_LABELS[parseDate(date).getDay()]}\n${parseDate(date).getDate()}`}
               </Text>
               {count ? <Text style={[styles.dayCount, date === selectedDate ? styles.dayCountSelected : null]}>{count}</Text> : null}
+              {colors.length ? <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 3, marginTop: 3 }}>{colors.map(color => <View key={color} style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color, borderWidth: 0.5, borderColor: "#ffffff" }} />)}</View> : null}
               <MobileBookingMarkerIcons icons={markerIconsByDate.get(date)} size={16} maxItems={1} />
             </Pressable>
           );
@@ -304,15 +311,16 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
           <Text style={styles.emptyText}>Nothing is scheduled for this day.</Text>
         </View>
       ) : selectedBookings.map((booking) => {
+        const markerColor = markerColorsByBookingId.get(booking.id);
         const customer = first(booking.customers)?.full_name || "Customer";
         const products = (booking.booking_items || []).map((item) => first(item.products)?.name).filter(Boolean).join(", ");
         return (
-          <Pressable key={booking.id} onPress={() => onOpenBooking?.(booking.id)} style={styles.card}>
+          <Pressable key={booking.id} onPress={() => onOpenBooking?.(booking.id)} style={[styles.card, markerColor ? { borderWidth: 1, borderColor: markerColor + "55", backgroundColor: markerColor + "10" } : null]}>
             <View style={styles.timeColumn}>
               <Text style={styles.startTime}>{time(booking.event_start_time)}</Text>
               <Text style={styles.endTime}>{time(booking.event_end_time)}</Text>
             </View>
-            <View style={styles.bookingBody}>
+            <View style={[styles.bookingBody, markerColor ? { borderLeftColor: markerColor, borderLeftWidth: 3 } : null]}>
               <Text style={styles.customer}>{customer}</Text>
               <Text style={styles.bookingNumber}>#{booking.booking_number || booking.id.slice(0, 8)}</Text>
               <Text style={styles.product} numberOfLines={2}>{products || "No products"}</Text>

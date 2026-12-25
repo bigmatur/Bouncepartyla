@@ -16,6 +16,7 @@ function loadRoute(relativePath, options = {}) {
   const queries = [];
   const scopedQueries = [];
   const markerCalls = [];
+  const colorCalls = [];
   const optionCalls = [];
   const session = {
     auth: { getUser: async () => ({ data: { user: options.invalidToken ? null : { id: "staff-test-user" } }, error: null }) },
@@ -50,11 +51,12 @@ function loadRoute(relativePath, options = {}) {
     "next/server": { NextResponse: { json: (body, init) => Response.json(body, init) } },
     "@supabase/supabase-js": { createClient: () => session },
     "@/lib/auth/access": {
-      getUnifiedAccess: async () => ({ user: { id: options.actorId || "staff-test-user" }, isActive: !options.inactive, role: options.role || "admin", can: () => !options.denied }),
+      getUnifiedAccess: async () => ({ user: { id: options.actorId || "staff-test-user" }, isActive: !options.inactive, role: options.role || "admin", can: permission => !options.denied && (permission !== "bookings.view_internal_notes" || options.notes !== false) }),
       isStaffRole: role => role === "admin",
     },
     "@/lib/supabase/service": { createServiceClient: () => service },
     "@/lib/booking/operational-option-details": { loadOperationalOptionDetails: async (...args) => { optionCalls.push(args); if (options.optionError) throw new Error("Lookup failed"); return new Map(options.optionResults || []); } },
+    "@/lib/booking/booking-marker-colors": { loadBookingMarkerColors: async (db, ids, mode, notes) => { colorCalls.push({ids:Array.from(ids),mode,notes}); assert.equal(db, service); assert.deepEqual(Array.from(ids), ids.length ? [A] : []); return new Map(Array.from(ids, id => [id, "#2f6fa3"])); } },
     "@/lib/booking/booking-marker-icons": { loadBookingMarkerIcons: async (...args) => { markerCalls.push(args); if (options.markerError) throw new Error("Lookup failed"); return { byBookingId: new Map(options.markerResults || []) }; } },
 
   };
@@ -67,7 +69,7 @@ function loadRoute(relativePath, options = {}) {
     process: { env: { NEXT_PUBLIC_SUPABASE_URL: "https://example.test", NEXT_PUBLIC_SUPABASE_ANON_KEY: "test" } },
     URL, Response,
   }, { filename });
-  return { route: exports, queries, scopedQueries, markerCalls, optionCalls, service };
+  return { route: exports, queries, scopedQueries, markerCalls, colorCalls, optionCalls, service };
 }
 
 const ROUTE = "src/app/api/admin/mobile/bookings/list/route.ts";
@@ -157,7 +159,7 @@ test("Marker mode scopes and deduplicates requested booking IDs", async () => {
     markerResults: [[A, icons], [B, icons], [C, icons]],
   });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body, { success: true, data: { bookings: [{ id: A, markerIcons: icons }] } });
+  assert.deepEqual(r.body, { success: true, data: { bookings: [{ id: A, markerIcons: icons, markerColor: "#2f6fa3" }] } });
   assert.equal(r.scopedQueries.length, 1);
   assert.equal(r.scopedQueries[0].table, "bookings");
   assert.equal(r.scopedQueries[0].in[0], "id");
@@ -187,4 +189,27 @@ test("Normal list does not invoke modifier enrichment", async () => {
 });
 test("Legacy booking list preserves marker icons", async () => {
   const r = await request("", {normalBookings:[{id:A}], normalMarkerRows:[{id:A}], markerResults:[[A,[{id:"icon-1"}]]]});
-  assert.equal(r.status,200); assert.deepEqual(r.body.data.bookings[0].markerIcons,[{id:"icon-1"}]); assert.equal(r.markerCalls.length,1); assert.equal(r.optionCalls.length+r.scopedQueries.length,0); });
+  assert.equal(r.status,200); assert.deepEqual(r.body.data.bookings[0].markerIcons,[{id:"icon-1"}]); assert.equal(r.body.data.bookings[0].markerColor,"#2f6fa3"); assert.equal(r.markerCalls.length,1); assert.equal(r.optionCalls.length+r.scopedQueries.length,0); });
+
+test("Booking and calendar marker modes respect notes permissions",async()=>{
+  for(const mode of ["bookings","calendar"]) {
+    for(const notes of [true,false]) {
+      const r=await request("markerBookingIds="+A+"&markerMode="+mode,{markerRows:[{id:A}],notes});
+      assert.equal(r.status,200);
+      assert.deepEqual(r.colorCalls,[{ids:[A],mode,notes}]);
+      assert.equal(r.body.data.bookings[0].markerColor,"#2f6fa3");
+    }
+  }
+});
+test("Invalid marker modes are rejected before reads",async()=>{
+  for(const mode of ["routes","picking","invalid",""]) {
+    const r=await request("markerBookingIds="+A+"&markerMode="+mode);
+    assert.equal(r.status,400);
+    assert.equal(r.queries.length+r.scopedQueries.length+r.colorCalls.length+r.markerCalls.length,0);
+  }
+});
+test("Legacy marker requests default to bookings mode",async()=>{
+  const r=await request("markerBookingIds="+A,{markerRows:[{id:A}],notes:false});
+  assert.equal(r.status,200);
+  assert.deepEqual(r.colorCalls,[{ids:[A],mode:"bookings",notes:false}]);
+});

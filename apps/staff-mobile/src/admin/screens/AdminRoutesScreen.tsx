@@ -1,3 +1,4 @@
+import { normalizeBookingMarkerColor } from "../../lib/bookingMarkerColor";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -171,6 +172,7 @@ export function AdminRoutesScreen() {
     useState(() => new Map<string, MobileBookingMarkerIcon[]>());
   const [optionDetailsByStopId, setOptionDetailsByStopId] = useState(() =>
     new Map<string, MobileOperationalOptionDetail[]>());
+  const [markerColorsByStopId, setMarkerColorsByStopId] = useState(() => new Map<string, string | undefined>());
   const markerLoadVersion = useRef(0);
   useEffect(() => () => { markerLoadVersion.current += 1; }, []);
   const [selectedStop, setSelectedStop] = useState<AdminRouteStop | null>(null);
@@ -189,6 +191,7 @@ export function AdminRoutesScreen() {
     setError("");
     const markerVersion = ++markerLoadVersion.current;
     setMarkerIconsByStopId(new Map());
+    setMarkerColorsByStopId(new Map());
     setOptionDetailsByStopId(new Map());
 
     const sessionResult = await supabase.auth.getSession();
@@ -249,6 +252,7 @@ export function AdminRoutesScreen() {
     const rows = (result.data || []) as AdminRouteStop[];
     setStops(rows);
     setMarkerIconsByStopId(new Map());
+    setMarkerColorsByStopId(new Map());
     if (rows.length > 0) {
       void loadAdminRouteOptionDetailsFromMobile(date, expectedActorId).then(async result => {
         const currentSession = await supabase.auth.getSession();
@@ -269,9 +273,10 @@ export function AdminRoutesScreen() {
         if (currentSession.error || currentSession.data.session?.user.id !== expectedActorId) return;
         const icons = new Map<string, MobileBookingMarkerIcon[]>();
         for (const stop of rows) {
-          if (stop.booking_id) icons.set(stop.id, normalizeBookingMarkerIcons(result[stop.id]));
+          if (stop.booking_id) icons.set(stop.id, normalizeBookingMarkerIcons(result.icons[stop.id]));
         }
         setMarkerIconsByStopId(icons);
+        setMarkerColorsByStopId(new Map(rows.filter(stop => stop.booking_id).map(stop => [stop.id, normalizeBookingMarkerColor(result.colors[stop.id])])));
       }).catch(() => {
         // Route operations still work without optional icon data.
       });
@@ -527,6 +532,7 @@ export function AdminRoutesScreen() {
                   onPress={() => setSelectedStop(stop)}
                   style={({ pressed }) => [
                     styles.stopCard,
+                    markerColorsByStopId.get(stop.id) ? { borderLeftWidth: 5, borderLeftColor: markerColorsByStopId.get(stop.id) } : null,
                     pressed ? styles.pressed : null,
                   ]}
                 >
