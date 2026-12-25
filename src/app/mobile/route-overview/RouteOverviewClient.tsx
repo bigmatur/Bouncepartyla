@@ -1,6 +1,10 @@
 "use client";
 
 import { useState, type ComponentProps } from "react";
+import BookingMarkerIcons from "@/components/admin/BookingMarkerIcons";
+import BookingOperationalOptionDetails from "@/components/admin/BookingOperationalOptionDetails";
+import type { BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
+import type { OperationalOptionDetail } from "@/lib/booking/operational-option-details";
 import MultiDriverRouteMap from "@/components/admin/routes/MultiDriverRouteMap";
 import RouteOrder, { RouteOrderStop } from "./RouteOrder";
 
@@ -14,7 +18,12 @@ export default function RouteOverviewClient({
   apiKey,
   warehouseOriginAddress,
   groups,
-}: Pick<MapProps, "apiKey" | "warehouseOriginAddress" | "groups">) {
+  markerIconsByStop,
+  optionDetailsByStop,
+}: Pick<MapProps, "apiKey" | "warehouseOriginAddress" | "groups"> & {
+  markerIconsByStop: Record<string, BookingMarkerIcon[]>;
+  optionDetailsByStop: Record<string, OperationalOptionDetail[]>;
+}) {
   const [segments, setSegments] = useState<Segments>({});
 
   if (!apiKey) {
@@ -71,6 +80,13 @@ const leg = (segments[group.driverId] || []).find(item => item.toStopId === stop
                     .filter(Boolean)
                     .join(", ")}
                 </p>
+                <BookingMarkerIcons icons={markerIconsByStop[stop.id]} size={24} className="mt-2" />
+                {stop.items_summary?.trim() ? (
+                  <p className="mt-2 border-t pt-2 whitespace-pre-line break-words text-sm font-medium">
+                    {stop.items_summary.trim()}
+                  </p>
+                ) : null}
+                <BookingOperationalOptionDetails details={optionDetailsByStop[stop.id]} />
                                  </div>);
           })}
         </div>

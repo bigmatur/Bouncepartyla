@@ -4,6 +4,8 @@ import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
 import { createServiceClient } from "@/lib/supabase/service";
 import { loadBookingMarkerIcons, type BookingMarkerInput } from "@/lib/booking/booking-marker-icons";
 
+import { loadVisibleRouteOptionStops } from "@/lib/booking/operational-option-details";
+
 export const dynamic = "force-dynamic";
 
 function unauthorized(message = "Unauthorized") {
@@ -53,6 +55,7 @@ async function authenticate(request: Request) {
 
   if (
     !access.user ||
+    access.user.id !== userResult.data.user.id ||
     !access.isActive ||
     !isStaffRole(access.role) ||
     !access.can("routes.view")
@@ -66,7 +69,7 @@ async function authenticate(request: Request) {
   } as const;
 }
 
-export async function GET(request: Request) {
+async function getRouteData(request: Request) {
   const auth = await authenticate(request);
   if ("response" in auth) return auth.response;
 
@@ -79,15 +82,13 @@ export async function GET(request: Request) {
 
   // Match AdminRoutesScreen: all visible delivery/pickup stops on the date.
   // The user's own RLS session determines the scope, never the service role.
-  const stopsResult = await auth.supabase.from("route_stops")
-    .select("id, booking_id")
-    .eq("stop_date", date)
-    .in("stop_type", ["delivery", "pickup"]);
-  if (stopsResult.error) {
+  let stops: Awaited<ReturnType<typeof loadVisibleRouteOptionStops>>;
+  try {
+    stops = await loadVisibleRouteOptionStops(auth.supabase, date);
+  } catch {
     return NextResponse.json({ success: false, error: "Could not load route markers." }, { status: 500 });
   }
 
-  const stops = stopsResult.data || [];
   const ids = [...new Set(stops.map(stop => stop.booking_id)
     .filter((id): id is string => typeof id === "string" && Boolean(id)))];
   if (!ids.length) return NextResponse.json({ success: true, data: {} });
@@ -113,4 +114,11 @@ export async function GET(request: Request) {
     console.warn("[booking-marker-icons] admin route marker lookup unavailable");
     return NextResponse.json({ success: true, data: {} });
   }
+}
+
+export async function GET(request: Request) {
+  const response = await getRouteData(request);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  response.headers.set("Vary", "Authorization");
+  return response;
 }

@@ -137,8 +137,9 @@ export async function GET(request: Request) {
     if (!stops.length) return empty();
 
     // Only stop-derived booking IDs may reach the service reader.
+    const includeAllOptions = new URL(request.url).searchParams.get("includeAllOptions") === "1";
     const details = await loadOperationalOptionDetails(
-      createServiceClient(), stops.map(stop => stop.booking_id!),
+      createServiceClient(), [...new Set(stops.map(stop => stop.booking_id!))], includeAllOptions, includeAllOptions,
     );
     return json({
       success: true, driverId: auth.driverId, date, data: optionDetailsByStop(stops, details),

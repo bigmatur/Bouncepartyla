@@ -53,6 +53,7 @@ async function authenticate(request: Request) {
 
   if (
     !access.user ||
+    access.user.id !== userResult.data.user.id ||
     !access.isActive ||
     !isStaffRole(access.role) ||
     !access.can("routes.view")
@@ -66,7 +67,7 @@ async function authenticate(request: Request) {
   } as const;
 }
 
-export async function GET(request: Request) {
+async function getRouteData(request: Request) {
   const auth = await authenticate(request);
   if ("response" in auth) return auth.response;
 
@@ -78,8 +79,9 @@ export async function GET(request: Request) {
   try {
     const stops = await loadVisibleRouteOptionStops(auth.supabase, date);
     if (!stops.length) return NextResponse.json({ success: true, data: {} });
+    const includeAllOptions = new URL(request.url).searchParams.get("includeAllOptions") === "1";
     const details = await loadOperationalOptionDetails(
-      createServiceClient(), stops.map(stop => stop.booking_id!).filter(Boolean),
+      createServiceClient(), [...new Set(stops.map(stop => stop.booking_id!).filter(Boolean))], includeAllOptions, includeAllOptions,
     );
     return NextResponse.json({ success: true, data: optionDetailsByStop(stops, details) }, {
       headers: { "Cache-Control": "private, no-store" },
@@ -88,4 +90,11 @@ export async function GET(request: Request) {
     console.warn("[operational-option-details] admin route scope unavailable");
     return NextResponse.json({ success: true, data: {} });
   }
+}
+
+export async function GET(request: Request) {
+  const response = await getRouteData(request);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  response.headers.set("Vary", "Authorization");
+  return response;
 }

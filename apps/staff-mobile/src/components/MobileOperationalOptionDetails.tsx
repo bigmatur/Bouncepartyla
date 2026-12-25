@@ -7,6 +7,8 @@ export type MobileOperationalOptionDetail = {
   productName: string | null;
   label: string;
   text: string;
+  quantity?: number;
+  groupName?: string;
 };
 
 export function normalizeOperationalOptionDetails(value: unknown): MobileOperationalOptionDetail[] {
@@ -15,7 +17,7 @@ export function normalizeOperationalOptionDetails(value: unknown): MobileOperati
   const result: MobileOperationalOptionDetail[] = [];
   for (const row of value) {
     if (!row || typeof row !== "object" || typeof row.id !== "string" ||
-      seen.has(row.id) || typeof row.text !== "string" || !row.text.trim() ||
+      seen.has(row.id) || typeof row.text !== "string" ||
       Array.from(row.text).length > 1000) continue;
     seen.add(row.id);
     result.push({
@@ -24,6 +26,8 @@ export function normalizeOperationalOptionDetails(value: unknown): MobileOperati
       productName: typeof row.productName === "string" ? row.productName : null,
       label: typeof row.label === "string" ? row.label : "Option details",
       text: row.text,
+      quantity: typeof row.quantity === "number" && Number.isFinite(row.quantity) && row.quantity > 0 ? row.quantity : undefined,
+      groupName: typeof row.groupName === "string" && row.groupName.trim() ? row.groupName.trim() : undefined,
     });
     if (result.length === 600) break;
   }
@@ -42,9 +46,9 @@ export default function MobileOperationalOptionDetails({ details, compact = fals
       {visible.map(row => (
         <View key={row.id} style={styles.item}>
           <Text style={styles.label} numberOfLines={compact ? 1 : undefined}>
-            {row.productName || "Unlinked / unavailable item"} · {row.label}
+            {row.productName || "Unlinked / unavailable item"} · {row.groupName ? `${row.groupName} — ` : ""}{row.label}{row.quantity != null ? ` × ${row.quantity}` : ""}
           </Text>
-          <Text style={styles.text} numberOfLines={compact ? 2 : undefined} selectable={!compact}>{row.text}</Text>
+          {row.text.trim() ? (<Text style={styles.text} numberOfLines={compact ? 2 : undefined} selectable={!compact}>{row.text}</Text>) : null}
         </View>
       ))}
       {compact && details.length > 1 ? <Text style={styles.label}>Open stop for all details</Text> : null}

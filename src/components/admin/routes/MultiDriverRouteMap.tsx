@@ -13,6 +13,7 @@ type RouteStopLite = {
   sequenceNumber?: number;
   stopDate?: string | null;
   scheduledStartTime?: string | null;
+  items_summary?: string | null;
 };
 
 type DriverRouteGroup = {

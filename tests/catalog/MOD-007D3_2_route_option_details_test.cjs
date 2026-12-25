@@ -91,7 +91,7 @@ async function main(){
    const caller=db({route_stops:stops.slice(0,2)});
    caller.auth.getUser=async()=>sessionOK?{data:{user:{id:"staff"}}}:{error:{message:"invalid"},data:{user:null}};
    const api=compile(routePath,name=>{
-     if(name==="next/server")return {NextResponse:{json:(body,init)=>({body,status:init?.status||200})}};
+     if(name==="next/server")return {NextResponse:{json:(body,init)=>({body,status:init?.status||200,headers:new Headers(init?.headers)})}};
      if(name==="@supabase/supabase-js")return {createClient:()=>caller};
      if(name==="@/lib/auth/access")return {isStaffRole:r=>r==="staff",getUnifiedAccess:async()=>({user:{id:"staff"},isActive:active,role,can:p=>permission&&p==="routes.view"})};
      if(name==="@/lib/supabase/service")return {createServiceClient:()=>{serviceCalls++;return db(tables)}};

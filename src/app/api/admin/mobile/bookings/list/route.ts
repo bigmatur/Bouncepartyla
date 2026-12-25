@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { loadOperationalOptionDetails } from "@/lib/booking/operational-option-details";
 import { createClient } from "@supabase/supabase-js";
 
 import { getUnifiedAccess, isStaffRole } from "@/lib/auth/access";
@@ -55,6 +56,7 @@ async function authenticate(request: Request) {
 
   if (
     !access.user ||
+    access.user.id !== userResult.data.user.id ||
     !access.isActive ||
     !isStaffRole(access.role) ||
     !access.can("bookings.view")
@@ -64,6 +66,7 @@ async function authenticate(request: Request) {
 
   return {
     access,
+    supabase,
     service: createServiceClient(),
   } as const;
 }
@@ -108,6 +111,23 @@ async function getBookings(request: Request) {
 
   // Optional marker-only mode: no booking financial or customer data returned.
   // Same authenticated staff/bookings.view boundary as the existing list.
+  if (searchParams.has("optionBookingId")) {
+    const id = String(searchParams.get("optionBookingId") || "").toLowerCase();
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuid.test(id) || bookingId || eventDate || searchParams.has("markerBookingIds")) {
+      return NextResponse.json({ success: false, error: "Invalid option booking ID." }, { status: 400 });
+    }
+    const scope = await auth.supabase.from("bookings").select("id").eq("id", id).maybeSingle();
+    if (scope.error) return NextResponse.json({ success: false, error: "Booking scope unavailable." }, { status: 503 });
+    if (scope.data?.id !== id) return NextResponse.json({ success: false, error: "Booking not found." }, { status: 404 });
+    try {
+      const details = await loadOperationalOptionDetails(auth.service, [id], true, true, true);
+      return NextResponse.json({ success: true, data: { bookingId: id, details: details.get(id) || [] } });
+    } catch {
+      return NextResponse.json({ success: false, error: "Option details unavailable." }, { status: 503 });
+    }
+  }
+
   if (searchParams.has("markerBookingIds")) {
     const raw = String(searchParams.get("markerBookingIds") || "").split(",");
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -119,13 +139,13 @@ async function getBookings(request: Request) {
     }
     const ids = Array.from(new Set(raw.map(id => id.toLowerCase())));
     try {
-      const inputs = await auth.service
+      const inputs = await auth.supabase
         .from("bookings")
         .select("id, venue_type, generator_required, booking_modifiers(modifier_group_option_id)")
         .in("id", ids);
       if (inputs.error) throw new Error("Marker input lookup failed");
 
-      const rows = (inputs.data || []) as BookingMarkerInput[];
+      const rows = ((inputs.data || []) as BookingMarkerInput[]).filter(row => ids.includes(row.id));
       const resolved = await loadBookingMarkerIcons(auth.service, rows);
       return NextResponse.json({
         success: true,

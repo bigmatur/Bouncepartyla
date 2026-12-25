@@ -123,6 +123,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
   const load = useCallback(async () => {
     setError("");
     const markerVersion = ++markerLoadVersion.current;
+    setMarkerIconsByBookingId(new Map());
     const result = await supabase
       .from("bookings")
       .select(`
@@ -222,7 +223,7 @@ export function AdminCalendarScreen({ onBack, onOpenBooking }: { onBack: () => v
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => {
         setRefreshing(true);
-        void load().finally(() => setRefreshing(false));
+        void load().catch(loadError => setError(loadError instanceof Error ? loadError.message : "Could not refresh calendar.")).finally(() => setRefreshing(false));
       }} />}
     >
       <Pressable onPress={onBack} style={styles.backButton}>

@@ -56,7 +56,7 @@ export async function loadVisibleRouteOptionStops(
 // Only pass booking IDs derived from an already authorized view/stop scope.
 // Failure is isolated from routing, payments, pricing, and other operations.
 export async function loadOperationalOptionDetails(
-  service: any, scopedBookingIds: string[], includeAllOptions = false, includeGroupNames = false,
+  service: any, scopedBookingIds: string[], includeAllOptions = false, includeGroupNames = false, throwOnError = false,
 ): Promise<Map<string, OperationalOptionDetail[]>> {
   const ids = uniqueIds(scopedBookingIds);
   const output = new Map<string, OperationalOptionDetail[]>();
@@ -199,6 +199,7 @@ export async function loadOperationalOptionDetails(
     return output;
   } catch {
     console.warn("[operational-option-details] lookup unavailable");
+    if (throwOnError) throw new Error("Option details unavailable");
     return new Map();
   }
 }
