@@ -21,7 +21,7 @@ export function getStripeIntegrationStatus() {
   };
 }
 
-export async function getApplicationOrigin() {
+export async function getApplicationOrigin(options?: { preferCheckoutHost?: boolean }) {
   const h = await headers();
   const proto = h.get("x-forwarded-proto") || "http";
   const host = h.get("x-forwarded-host") || h.get("host") || "";
@@ -36,6 +36,20 @@ export async function getApplicationOrigin() {
 
   if (isLocalRequest && requestOrigin) {
     return requestOrigin;
+  }
+
+  // Only Stripe return URLs follow the request host. Keep the configured
+  // application origin for notifications and other existing callers.
+  if (options?.preferCheckoutHost) {
+    const checkoutHost = host.toLowerCase();
+    if (
+      checkoutHost === "bounceparty.us" ||
+      checkoutHost === "www.bounceparty.us" ||
+      checkoutHost === "bouncepartyla.com" ||
+      checkoutHost === "www.bouncepartyla.com"
+    ) {
+      return `https://${checkoutHost}`;
+    }
   }
 
   const explicit = String(
@@ -87,7 +101,7 @@ export async function createStripeCheckoutSession(input: {
     throw new Error("Stripe payment amount must be greater than 0.");
   }
 
-  const origin = await getApplicationOrigin();
+  const origin = await getApplicationOrigin({ preferCheckoutHost: true });
   const params = new URLSearchParams();
 
   params.set("mode", "payment");
