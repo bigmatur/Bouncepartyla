@@ -67,6 +67,9 @@ export async function POST(request: Request) {
       const result = await syncStripeCheckoutSessionPayment({
         sessionId: String(session?.id || ""),
       });
+      if (session?.metadata?.source === "admin_new_booking" && session?.metadata?.flow === "admin_initial_checkout_v1" && result?.success !== true && result?.status !== "not_paid") {
+        return NextResponse.json({ received: false, result }, { status: 500 });
+      }
       if (result?.bookingId) {
         await processNotificationQueueBestEffort({ bookingId: result.bookingId, limit: 25 });
       }
@@ -84,6 +87,23 @@ export async function POST(request: Request) {
     const source = String(session?.metadata?.source || "").trim();
     const checkoutAttemptId = String(session?.metadata?.booking_checkout_attempt_id || "").trim();
     const checkoutSessionId = String(session?.id || "").trim();
+
+    if (source === "admin_new_booking" && session?.metadata?.flow === "admin_initial_checkout_v1") {
+      if (!bookingId || !checkoutAttemptId || !checkoutSessionId || session?.status !== "expired" || session?.payment_status !== "unpaid") {
+        return NextResponse.json({ error: "Invalid expired Admin Stripe session." }, { status: 400 });
+      }
+      const supabase = createServiceClient();
+      const release = await supabase.rpc("release_booking_checkout_attempt_hold", {
+        p_booking_id: bookingId,
+        p_attempt_id: checkoutAttemptId,
+        p_stripe_checkout_session_id: checkoutSessionId,
+        p_reason: "admin_stripe_checkout_expired",
+      });
+      if (release.error || !["ok", "stale_session_noop"].includes(String(release.data?.status))) {
+        return NextResponse.json({ error: release.error?.message || "Admin Stripe release failed." }, { status: 500 });
+      }
+      return NextResponse.json({ received: true, result: release.data });
+    }
 
     if (bookingId && source === "customer_initial_deposit") {
       const supabase = createServiceClient();

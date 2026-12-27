@@ -76,6 +76,7 @@ export async function createStripeCheckoutSession(input: {
   cancelPath: string;
   description?: string;
   expiresAt?: number;
+  idempotencyKey?: string;
   metadata?: Record<string, string | number | null | undefined>;
 }) {
   const secretKey = requireStripeSecretKey();
@@ -134,6 +135,7 @@ export async function createStripeCheckoutSession(input: {
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
+      ...(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}),
     },
     body: params.toString(),
     cache: "no-store",
@@ -219,6 +221,17 @@ export async function syncStripeCheckoutSessionPayment(input: {
   }
 
   const supabase = createServiceClient();
+  const isAdminInitialCheckout = source === "admin_new_booking" && session?.metadata?.flow === "admin_initial_checkout_v1";
+
+  if (isAdminInitialCheckout) {
+    const rawTip = Number(session?.metadata?.tip_amount);
+    const rawBase = Number(session?.metadata?.base_amount);
+    const totalCents = Number(session?.amount_total);
+    if (!checkoutAttemptId || !paymentIntentId || session?.currency !== "usd" || !Number.isSafeInteger(totalCents) || !Number.isFinite(rawTip) || !Number.isFinite(rawBase) || rawTip < 0 || rawBase <= 0 || Math.round(rawBase * 100) + Math.round(rawTip * 100) !== totalCents) {
+      throw new Error("Invalid Admin Stripe checkout payment metadata.");
+    }
+  }
+
   let temporaryApprovalValid = true;
   let temporaryApprovalStatus: "approval_not_active" | "approval_revision_mismatch" | null = null;
   let temporaryAttemptAlreadyFinalized = false;
@@ -342,6 +355,7 @@ export async function syncStripeCheckoutSessionPayment(input: {
     }
   }
 
+  if (!isAdminInitialCheckout) {
   const existing = await supabase
     .from("payments")
     .select("id")
@@ -369,6 +383,8 @@ export async function syncStripeCheckoutSessionPayment(input: {
     if (insertResult.error && String(insertResult.error.code || "") !== "23505") {
       throw new Error(insertResult.error.message);
     }
+  }
+
   }
 
   if (source === "customer_temporary_deposit" && temporaryAttemptAlreadyFinalized) {
@@ -405,7 +421,16 @@ export async function syncStripeCheckoutSessionPayment(input: {
     };
   }
 
-  const finalizeResult = source === "customer_temporary_deposit"
+  const finalizeResult = isAdminInitialCheckout
+    ? await supabase.rpc("finalize_admin_initial_stripe_checkout", {
+        p_booking_id: bookingId,
+        p_attempt_id: checkoutAttemptId,
+        p_stripe_checkout_session_id: sessionId,
+        p_amount: Number(amount.toFixed(2)),
+        p_tip_amount: Number(tipAmount.toFixed(2)),
+        p_payment_intent_id: paymentIntentId,
+      })
+    : source === "customer_temporary_deposit"
     ? await supabase.rpc("finalize_booking_after_temporary_checkout_attempt", {
         p_booking_id: bookingId,
         p_attempt_id: checkoutAttemptId || null,
@@ -429,7 +454,7 @@ export async function syncStripeCheckoutSessionPayment(input: {
 
   const temporaryFinalizeStatus = String(finalizePayload?.status || "");
 
-  const finalizeSucceeded = source === "customer_temporary_deposit"
+  const finalizeSucceeded = isAdminInitialCheckout || source === "customer_temporary_deposit"
     ? Boolean(finalizePayload?.success)
       && (temporaryFinalizeStatus === "confirmed" || temporaryFinalizeStatus === "already_finalized")
     : Boolean(finalizePayload?.success);
@@ -489,4 +514,17 @@ export async function syncStripeCheckoutSessionPayment(input: {
     finalizeResult: finalizeResult.data,
     routeSyncResult,
   };
+}
+
+export async function retrieveStripePaymentIntent(paymentIntentId: string) {
+  const safeId = String(paymentIntentId || "").trim();
+  if (!safeId.startsWith("pi_")) throw new Error("Invalid Stripe Payment Intent ID.");
+  const response = await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(safeId)}`, {
+    method: "GET",
+    headers: { Authorization: `Bearer ${requireStripeSecretKey()}` },
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.id !== safeId) throw new Error("Unable to verify Stripe Payment Intent.");
+  return payload;
 }

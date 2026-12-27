@@ -3,9 +3,10 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { getAdminTemporaryHoldMinutes } from "@/lib/booking/temporary-hold-config";
 import { createServiceClient } from "@/lib/supabase/service";
 import { requireStaffPermission } from "@/lib/auth/permission-guards";
-import { createStripeCheckoutSession } from "@/lib/payments/stripe";
+import { createStripeCheckoutSession, retrieveStripeCheckoutSession, syncStripeCheckoutSessionPayment, retrieveStripePaymentIntent } from "@/lib/payments/stripe";
 import { processNotificationQueueBestEffort } from "@/lib/notifications/engine";
 import { verifyBookingDiscountPassword } from "@/lib/booking/discount-password";
 import { addBookingPaymentCore } from "@/lib/booking/admin-booking-payment";
@@ -2185,4 +2186,106 @@ export async function updateBookingPrivateNotesAction(formData: FormData) {
   revalidatePath("/admin/routes");
 
   redirect(`/admin/bookings/${bookingId}?saved=private-notes-updated`);
+}
+
+export async function resumeAdminInitialStripeCheckoutAction(formData: FormData) {
+  const supabase = await createClient();
+  await requireStaffPermission(supabase, "payments.create");
+  const bookingId = getString(formData, "bookingId");
+  const bookingResult = await supabase.from("bookings").select("id, booking_source, admin_stripe_checkout_pending, status, admin_stripe_expected_amount, admin_stripe_expected_tip, customer_id").eq("id", bookingId).single();
+  if (bookingResult.error || !bookingResult.data) throw new Error("Booking not found.");
+  if (bookingResult.data.booking_source !== "admin" || bookingResult.data.admin_stripe_checkout_pending !== true || bookingResult.data.status !== "pending_deposit") throw new Error("No pending initial Stripe checkout.");
+  const trusted = createServiceClient();
+  const attempts = await trusted.from("booking_checkout_attempts").select("id, state, attempt_kind, stripe_checkout_session_id, hold_expires_at, admin_stripe_retry_verified_at, created_at").eq("booking_id", bookingId).order("created_at", { ascending: false });
+  if (attempts.error) throw new Error("Unable to verify checkout attempt.");
+  const history = attempts.data ?? [];
+  if (history.some((a) => a.attempt_kind !== "admin_initial_hold")) throw new Error("Unexpected checkout attempt type.");
+  const unverified = history.filter((a) => !a.admin_stripe_retry_verified_at);
+  if (unverified.length > 1) throw new Error("Multiple unverified checkout attempts. Reconciliation required.");
+  const attempt = unverified[0] ?? history[0] ?? null;
+  if (history.some((a) => a.id !== attempt?.id && (!a.admin_stripe_retry_verified_at || !a.stripe_checkout_session_id || !["released", "expired"].includes(a.state)))) throw new Error("Previous checkout requires reconciliation.");
+  if (!attempt?.stripe_checkout_session_id) throw new Error("Stripe checkout requires reconciliation. Do not create another payment.");
+  const baseAmount = Number(bookingResult.data.admin_stripe_expected_amount);
+  const tipAmount = Number(bookingResult.data.admin_stripe_expected_tip);
+  const baseCents = Math.round(baseAmount * 100);
+  const tipCents = Math.round(tipAmount * 100);
+  if (bookingResult.data.admin_stripe_expected_amount == null || bookingResult.data.admin_stripe_expected_tip == null || !Number.isFinite(baseAmount) || !Number.isFinite(tipAmount) || !Number.isSafeInteger(baseCents) || !Number.isSafeInteger(tipCents) || baseCents <= 0 || tipCents < 0 || !Number.isSafeInteger(baseCents + tipCents)) throw new Error("Invalid saved Stripe payment amount.");
+  const session = await retrieveStripeCheckoutSession(attempt.stripe_checkout_session_id);
+  if (session.id !== attempt.stripe_checkout_session_id || session.metadata?.booking_id !== bookingId || session.metadata?.booking_checkout_attempt_id !== attempt.id || session.metadata?.source !== "admin_new_booking" || session.metadata?.flow !== "admin_initial_checkout_v1") throw new Error("Stripe checkout identity mismatch.");
+  if (session.payment_status === "paid") {
+    const result = await syncStripeCheckoutSessionPayment({ sessionId: session.id, expectedBookingId: bookingId });
+    if (result.success !== true) throw new Error("Payment received. Booking requires reconciliation.");
+    revalidatePath(`/admin/bookings/${bookingId}`);
+    revalidatePath("/admin/bookings");
+    revalidatePath("/admin/routes");
+    redirect(`/admin/bookings/${bookingId}?saved=payment-added`);
+  }
+  if (session.mode !== "payment" || session.currency !== "usd" || session.amount_total !== baseCents + tipCents || session.metadata?.base_amount !== baseAmount.toFixed(2) || session.metadata?.tip_amount !== tipAmount.toFixed(2)) throw new Error("Stripe checkout amount or currency mismatch. Reconciliation required.");
+  if (session.status === "open" && session.payment_status === "unpaid" && attempt.state === "stripe_bound" && Date.parse(attempt.hold_expires_at) > Date.now() && Number(session.expires_at) * 1000 > Date.now() && typeof session.url === "string" && session.url.startsWith("https://checkout.stripe.com/")) {
+    const existingPayments = await trusted.from("payments").select("id").eq("booking_id", bookingId).limit(1);
+    if (existingPayments.error || existingPayments.data?.length !== 0) throw new Error("Existing payment requires reconciliation.");
+    const requirements = await trusted.from("booking_inventory_requirements").select("booking_item_id, inventory_item_id, requirement_key, quantity, reserved_from, reserved_until, inventory_behavior, requirement_type").eq("booking_id", bookingId);
+    if (requirements.error || !requirements.data?.length) throw new Error("Unable to verify inventory requirements.");
+    const reservations = await trusted.from("inventory_reservations").select("id, booking_id, booking_item_id, inventory_item_id, hold_requirement_key, quantity, reserved_from, reserved_until, hold_expires_at, hold_attempt_id, inventory_behavior, requirement_type").eq("hold_attempt_id", attempt.id).eq("status", "reserved");
+    if (reservations.error || !reservations.data?.length) throw new Error("Unable to verify inventory reservations.");
+    if (reservations.data.some((r) => r.booking_id !== bookingId || r.hold_attempt_id !== attempt.id)) throw new Error("Inventory reservation identity mismatch.");
+    const requiredHoldUntil = Number(session.expires_at) * 1000 + 10 * 60 * 1000;
+    if (!Number.isFinite(requiredHoldUntil) || !(Date.parse(attempt.hold_expires_at) >= requiredHoldUntil) || reservations.data.some((r) => !(Date.parse(r.hold_expires_at) >= requiredHoldUntil))) throw new Error("Inventory hold expires too early.");
+    const matchesRequirement = (r: typeof reservations.data[number], q: typeof requirements.data[number]) => r.booking_item_id === q.booking_item_id && r.inventory_item_id === q.inventory_item_id && r.hold_requirement_key === q.requirement_key && r.inventory_behavior === q.inventory_behavior && r.requirement_type === q.requirement_type && Date.parse(r.reserved_from) <= Date.parse(q.reserved_from) && Date.parse(r.reserved_until) >= Date.parse(q.reserved_until);
+    if (reservations.data.some((r) => !Number.isFinite(Number(r.quantity)) || Number(r.quantity) <= 0 || requirements.data.filter((q) => matchesRequirement(r, q)).length !== 1)) throw new Error("Unexpected inventory reservation. Reconciliation required.");
+    for (const requirement of requirements.data) {
+      const expected = Math.round(Number(requirement.quantity) * 100);
+      const actual = reservations.data.filter((r) => matchesRequirement(r, requirement)).reduce((sum, r) => sum + Math.round(Number(r.quantity) * 100), 0);
+      if (!Number.isSafeInteger(expected) || expected <= 0 || !Number.isSafeInteger(actual) || actual !== expected) throw new Error("Incomplete inventory hold. Reconciliation required.");
+    }
+    if (!(Number(session.expires_at) * 1000 > Date.now())) throw new Error("Stripe checkout expired during verification.");
+    redirect(session.url);
+  }
+  if (session.status !== "expired" || session.payment_status !== "unpaid" || !["stripe_bound", "released", "expired"].includes(attempt.state)) throw new Error("Checkout cannot be retried safely.");
+  if (session.payment_intent !== null) {
+    if (typeof session.payment_intent !== "string") throw new Error("Unexpected Stripe Payment Intent.");
+    const intent = await retrieveStripePaymentIntent(session.payment_intent);
+    if (intent.currency !== "usd" || intent.amount !== baseCents + tipCents || intent.metadata?.booking_id !== bookingId || intent.metadata?.booking_checkout_attempt_id !== attempt.id || intent.metadata?.source !== "admin_new_booking" || intent.metadata?.flow !== "admin_initial_checkout_v1") throw new Error("Stripe Payment Intent identity mismatch.");
+    if (intent.status !== "canceled" || intent.amount_received !== 0) throw new Error("Stripe Payment Intent requires reconciliation.");
+  }
+  const retryResult = await trusted.rpc("retry_admin_initial_stripe_checkout", {
+    p_booking_id: bookingId,
+    p_attempt_id: attempt.id,
+    p_session_id: session.id,
+    p_hold_minutes: Math.max(60, getAdminTemporaryHoldMinutes()),
+  });
+  if (retryResult.error || retryResult.data?.status !== "ok") throw new Error(`Stripe retry could not acquire inventory: ${retryResult.error?.message || retryResult.data?.status || "unknown_error"}`);
+  const retryHold = retryResult.data;
+  if (typeof retryHold.attempt_id !== "string" || !retryHold.attempt_id || retryHold.attempt_id === attempt.id || retryHold.reused === true || retryHold.stripe_checkout_session_id || typeof retryHold.hold_expires_at !== "string") throw new Error("Invalid new Stripe checkout hold.");
+  const holdExpiresAtMs = Date.parse(retryHold.hold_expires_at);
+  const stripeExpiresAt = Math.floor(holdExpiresAtMs / 1000) - 25 * 60;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(holdExpiresAtMs) || stripeExpiresAt < nowSeconds + 31 * 60 || stripeExpiresAt > nowSeconds + 23 * 60 * 60) throw new Error("Insufficient inventory hold duration for Stripe retry.");
+  const retrySession = await createStripeCheckoutSession({
+    bookingId,
+    amount: (baseCents + tipCents) / 100,
+    baseAmount: baseCents / 100,
+    tipAmount: tipCents / 100,
+    source: "admin_new_booking",
+    successPath: `/admin/bookings/${bookingId}`,
+    cancelPath: `/admin/bookings/${bookingId}`,
+    expiresAt: stripeExpiresAt,
+    idempotencyKey: `admin-initial-checkout-v1:${retryHold.attempt_id}`,
+    description: `Bounce Party LA booking #${bookingId.slice(0, 8)}`,
+    metadata: {
+      flow: "admin_initial_checkout_v1",
+      booking_checkout_attempt_id: retryHold.attempt_id,
+    },
+  });
+  if (!retrySession.id.startsWith("cs_") || !retrySession.url.startsWith("https://checkout.stripe.com/") || retrySession.id === session.id) throw new Error("Invalid Stripe retry session. Reconciliation required.");
+  const bindResult = await trusted.rpc("bind_booking_checkout_attempt_to_stripe_session", {
+    p_booking_id: bookingId,
+    p_attempt_id: retryHold.attempt_id,
+    p_stripe_checkout_session_id: retrySession.id,
+    p_stripe_expires_at: new Date(stripeExpiresAt * 1000).toISOString(),
+  });
+  if (bindResult.error || bindResult.data?.status !== "ok") throw new Error("Stripe retry session requires reconciliation. Do not create another payment.");
+  revalidatePath(`/admin/bookings/${bookingId}`);
+  revalidatePath("/admin/bookings");
+  redirect(retrySession.url);
 }
