@@ -221,7 +221,7 @@ async function processOneDelivery(delivery: any) {
     payment_method: String(payload.payment_method || "Payment").trim() || "Payment",
     tip_amount: money(payload.tip_amount),
     booking_url: bookingId ? `${origin}/account/bookings/${bookingId}` : `${origin}/account`,
-    action_url: String(payload.action_url || (bookingId ? `${origin}/account/bookings/${bookingId}` : `${origin}/account`)),
+    action_url: String(payload.action_url || (payload.admin_initial_stripe === true && delivery.event_code === "booking_created" && ["admin", "manager"].includes(delivery.recipient_role) && bookingId ? `${origin}/admin/bookings/${bookingId}` : "") || (bookingId ? `${origin}/account/bookings/${bookingId}` : `${origin}/account`)),
     expires_at: String(payload.expires_at || ""),
     preferences_url: preferencesUrl,
     unsubscribe_category_url: unsubscribeCategoryUrl,

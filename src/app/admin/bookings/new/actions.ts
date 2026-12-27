@@ -1800,8 +1800,9 @@ async function persistTemporaryBookingInventoryRequirements(params: {
 
 async function acquireTemporaryInventoryHold(params: {
   bookingId: string;
+  trustedAdminStripe?: boolean;
 }) {
-  const supabase = await createClient();
+  const supabase = params.trustedAdminStripe ? createServiceClient() : await createClient();
 
   const { data, error } = await supabase.rpc(
     "acquire_booking_temporary_inventory_hold",
@@ -1834,6 +1835,10 @@ async function acquireTemporaryInventoryHold(params: {
           status?: string;
           message?: string;
           missing_requirements?: unknown;
+          attempt_id?: string;
+          hold_expires_at?: string;
+          reused?: boolean;
+          stripe_checkout_session_id?: string | null;
         })
       : null;
 
@@ -3337,11 +3342,6 @@ async function createBookingActionInternal(
     completionStrategy ===
     "staff_send_to_customer";
 
-  const status: BookingStatus =
-    isStaffSendToCustomer
-      ? "pending_deposit"
-      : requestedStatus;
-
   const deliveryFee =
     executionContext?.trustedPricing?.deliveryFee ??
     getNumber(
@@ -3384,6 +3384,16 @@ async function createBookingActionInternal(
       "paymentAmount",
       0,
     );
+
+  const isAdminStripeCheckout =
+    !isStaffSendToCustomer &&
+    paymentMethod === "stripe" &&
+    paymentAmount > 0;
+
+  const status: BookingStatus =
+    isStaffSendToCustomer || isAdminStripeCheckout
+      ? "pending_deposit"
+      : requestedStatus;
 
   const tipMode =
     getString(
@@ -3877,6 +3887,7 @@ async function createBookingActionInternal(
     customer_id: customerId,
 
     booking_source: "admin",
+    ...(isAdminStripeCheckout ? { admin_stripe_checkout_pending: true, admin_stripe_requested_status: requestedStatus, admin_stripe_expected_amount: paymentAmount, admin_stripe_expected_tip: tipAmount } : {}),
     amount_paid: 0,
     payment_status: "unpaid",
 
@@ -3911,7 +3922,7 @@ async function createBookingActionInternal(
       depositAmount,
 
     balance_due:
-      isStaffSendToCustomer
+      isStaffSendToCustomer || isAdminStripeCheckout
         ? totalAmount
         : balanceDue,
 
@@ -3976,7 +3987,7 @@ async function createBookingActionInternal(
     );
   }
 
-  try {
+  if (!isAdminStripeCheckout) try {
     const applicationOrigin = await getApplicationOrigin();
     const adminBookingUrl = `${applicationOrigin}/admin/bookings/${bookingId}`;
 
@@ -4288,7 +4299,9 @@ async function createBookingActionInternal(
       ),
     );
 
-  if (isStaffSendToCustomer) {
+  let adminStripeHold: Awaited<ReturnType<typeof acquireTemporaryInventoryHold>> | null = null;
+
+  if (isStaffSendToCustomer || isAdminStripeCheckout) {
     try {
       const requirementRows =
         buildTemporaryBookingInventoryRequirements({
@@ -4310,9 +4323,11 @@ async function createBookingActionInternal(
         rows: requirementRows,
       });
 
-      await acquireTemporaryInventoryHold({
+      const temporaryHold = await acquireTemporaryInventoryHold({
         bookingId,
+        trustedAdminStripe: isAdminStripeCheckout,
       });
+      if (isAdminStripeCheckout) adminStripeHold = temporaryHold;
     } catch (error) {
       const originalMessage =
         error instanceof Error
@@ -4517,7 +4532,7 @@ async function createBookingActionInternal(
   }
 
   if (
-    !isStaffSendToCustomer
+    !isStaffSendToCustomer && !isAdminStripeCheckout
   ) {
     await autoCreateRouteStopsForBooking({
       bookingId,
@@ -4591,6 +4606,16 @@ async function createBookingActionInternal(
         customerEmail ||
         "";
 
+      if (!adminStripeHold?.attempt_id || !adminStripeHold.hold_expires_at || adminStripeHold.reused === true || adminStripeHold.stripe_checkout_session_id) {
+        throw new Error("Admin Stripe checkout requires a valid unbound inventory hold.");
+      }
+
+      const holdExpiresAtMs = Date.parse(adminStripeHold.hold_expires_at);
+      const stripeExpiresAt = Math.floor(holdExpiresAtMs / 1000) - 25 * 60;
+      if (!Number.isFinite(holdExpiresAtMs) || stripeExpiresAt < Math.floor(Date.now() / 1000) + 31 * 60 || stripeExpiresAt > Math.floor(Date.now() / 1000) + 23 * 60 * 60) {
+        throw new Error("Insufficient inventory hold duration for Admin Stripe checkout.");
+      }
+
       const session =
         await createStripeCheckoutSession(
           {
@@ -4605,6 +4630,12 @@ async function createBookingActionInternal(
               null,
             source:
               "admin_new_booking",
+            expiresAt: stripeExpiresAt,
+            idempotencyKey: `admin-initial-checkout-v1:${adminStripeHold.attempt_id}`,
+            metadata: {
+              flow: "admin_initial_checkout_v1",
+              booking_checkout_attempt_id: adminStripeHold.attempt_id,
+            },
             successPath:
               `/admin/bookings/${bookingId}`,
             cancelPath:
@@ -4618,6 +4649,17 @@ async function createBookingActionInternal(
               )}`,
           },
         );
+
+      const bindResult = await createServiceClient().rpc("bind_booking_checkout_attempt_to_stripe_session", {
+        p_booking_id: bookingId,
+        p_attempt_id: adminStripeHold.attempt_id,
+        p_stripe_checkout_session_id: session.id,
+        p_stripe_expires_at: new Date(stripeExpiresAt * 1000).toISOString(),
+      });
+
+      if (bindResult.error || bindResult.data?.status !== "ok") {
+        throw new Error(`Admin Stripe checkout binding failed: ${bindResult.error?.message || bindResult.data?.status || "unknown_error"}`);
+      }
 
       revalidatePath(
         "/admin/bookings",
@@ -4638,7 +4680,7 @@ async function createBookingActionInternal(
             "not_configured" as const,
           status,
           totalAmount,
-          balanceDue,
+          balanceDue: totalAmount,
           stripeCheckoutUrl:
             session.url,
         };

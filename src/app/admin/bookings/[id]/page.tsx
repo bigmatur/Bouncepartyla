@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getBookingMarkerColor, getBookingMarkerLabel } from "@/lib/booking/marker-color";
 import {
   addPaymentAction,
+  resumeAdminInitialStripeCheckoutAction,
   updateBookingDiscountAction,
   resendUpdatedContractManualAction,
   updateBookingCustomerAction,
@@ -23,6 +24,7 @@ import CompletionLinkBanner from "./CompletionLinkBanner";
 import BookingHero from "./components/BookingHero";
 import { createServiceClient } from "@/lib/supabase/service";
 import { requireStaffPermission } from "@/lib/auth/permission-guards";
+import { getUnifiedAccess, hasStaffPermission } from "@/lib/auth/access";
 import { loadBookingMarkerIcons, type BookingMarkerIcon } from "@/lib/booking/booking-marker-icons";
 
 type PageProps = {
@@ -255,6 +257,9 @@ export default async function BookingDetailsPage(props: PageProps) {
         booking_number,
         status,
         booking_source,
+        admin_stripe_checkout_pending,
+        admin_stripe_expected_amount,
+        admin_stripe_expected_tip,
         customer_approval_state,
         customer_approval_revision,
         customer_approval_reasons,
@@ -1524,6 +1529,21 @@ export default async function BookingDetailsPage(props: PageProps) {
                 Preview invoice
               </Link>
 
+              {booking.admin_stripe_checkout_pending === true ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                  <div className="font-semibold">Initial Stripe payment pending</div>
+                  <p className="mt-2 text-sm">Complete or verify the existing Stripe checkout before adding another payment.</p>
+                  <p className="mt-2 text-sm font-semibold">Checkout amount: {formatMoney(Number(booking.admin_stripe_expected_amount || 0) + Number(booking.admin_stripe_expected_tip || 0))}</p>
+                  {hasStaffPermission(await getUnifiedAccess(supabase), "payments.create") ? (
+                  <form action={resumeAdminInitialStripeCheckoutAction} className="mt-4">
+                    <input type="hidden" name="bookingId" value={String(booking.id)} />
+                    <button type="submit" className="rounded-xl bg-black px-4 py-3 text-sm font-semibold text-white">Resume Stripe Checkout</button>
+                  </form>
+                  ) : (
+                    <p className="mt-4 text-sm">Contact an authorized staff member to complete this payment.</p>
+                  )}
+                </div>
+              ) : (
               <PaymentPosPanel
                 actorId={String(posUser?.id || "")}
                 bookingId={String(booking.id)}
@@ -1549,6 +1569,7 @@ export default async function BookingDetailsPage(props: PageProps) {
                 paymentAction={addPaymentAction}
                 autoOpen={autoOpenPos}
               />
+              )}
             </div>
           </section>
 

@@ -135,6 +135,12 @@ export async function addBookingPaymentCore(
     return result;
   }
 
+  const checkoutGuard = await input.supabase.from("bookings").select("admin_stripe_checkout_pending").eq("id", bookingId).single();
+  if (checkoutGuard.error) throw new Error(checkoutGuard.error.message);
+  if (checkoutGuard.data?.admin_stripe_checkout_pending === true) {
+    throw new Error("Complete or resolve the initial Stripe checkout before adding another payment.");
+  }
+
   let paymentId = "";
   let paidAt: string | null = null;
 
