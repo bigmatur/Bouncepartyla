@@ -1551,4 +1551,43 @@ $function$;
 REVOKE ALL ON FUNCTION public.retry_admin_initial_stripe_checkout(uuid,uuid,text,integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retry_admin_initial_stripe_checkout(uuid,uuid,text,integer) TO service_role;
 
+create or replace function public.admin_stripe_attempt_direct_write_allowed(p_booking_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, public
+as $$
+  select not exists (
+    select 1 from public.bookings
+    where id = p_booking_id
+      and (
+        admin_stripe_checkout_pending = true
+        or admin_stripe_requested_status is not null
+      )
+  );
+$$;
+
+revoke all on function public.admin_stripe_attempt_direct_write_allowed(uuid)
+from public, anon, authenticated;
+
+grant execute on function public.admin_stripe_attempt_direct_write_allowed(uuid)
+to authenticated, service_role;
+
+create policy fin010_protect_attempt_insert
+on public.booking_checkout_attempts
+as restrictive for insert to authenticated
+with check (public.admin_stripe_attempt_direct_write_allowed(booking_id));
+
+create policy fin010_protect_attempt_update
+on public.booking_checkout_attempts
+as restrictive for update to authenticated
+using (public.admin_stripe_attempt_direct_write_allowed(booking_id))
+with check (public.admin_stripe_attempt_direct_write_allowed(booking_id));
+
+create policy fin010_protect_attempt_delete
+on public.booking_checkout_attempts
+as restrictive for delete to authenticated
+using (public.admin_stripe_attempt_direct_write_allowed(booking_id));
+
 COMMIT;
