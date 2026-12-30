@@ -7,7 +7,7 @@ import {
   getPublicCatalogProducts,
 } from "@/lib/customer/public-catalog";
 
-const BASE_URL = "https://bounceparty.us";
+import { publicCategorySeoPath, publicProductSeoPath, publicSeoUrl } from "@/lib/seo/public-site";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [categories, products] = await Promise.all([
@@ -16,19 +16,19 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ]);
 
   return [
-    { url: BASE_URL, changeFrequency: "weekly", priority: 1 },
-    { url: `${BASE_URL}/catalog`, changeFrequency: "weekly", priority: 0.9 },
-    { url: `${BASE_URL}/Blog`, changeFrequency: "monthly", priority: 0.6 },
-    { url: `${BASE_URL}/customdecor`, changeFrequency: "monthly", priority: 0.5 },
-    { url: `${BASE_URL}/PrivacyPolicy`, changeFrequency: "yearly", priority: 0.3 },
-    { url: `${BASE_URL}/TermsOfService`, changeFrequency: "yearly", priority: 0.3 },
+    { url: publicSeoUrl("/"), changeFrequency: "weekly", priority: 1 },
+    { url: publicSeoUrl("/catalog"), changeFrequency: "weekly", priority: 0.9 },
+    { url: publicSeoUrl("/Blog"), changeFrequency: "monthly", priority: 0.6 },
+    { url: publicSeoUrl("/customdecor"), changeFrequency: "monthly", priority: 0.5 },
+    { url: publicSeoUrl("/PrivacyPolicy"), changeFrequency: "yearly", priority: 0.3 },
+    { url: publicSeoUrl("/TermsOfService"), changeFrequency: "yearly", priority: 0.3 },
     ...categories.map((category) => ({
-      url: `${BASE_URL}/catalog/${category.slug}`,
+      url: publicSeoUrl(publicCategorySeoPath(category.slug)),
       changeFrequency: "weekly" as const,
       priority: 0.8,
     })),
     ...products.map((product) => ({
-      url: `${BASE_URL}/product/${product.public_slug}`,
+      url: publicSeoUrl(publicProductSeoPath(product.public_slug)),
       changeFrequency: "weekly" as const,
       priority: 0.7,
     })),

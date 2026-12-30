@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import PublicBookingShell from "@/components/public/PublicBookingShell";
+import { publicSeoUrl } from "@/lib/seo/public-site";
 import { getHomepageContent } from "@/lib/customer/homepage-content";
 import {
   getPublicCatalogCategories,
@@ -13,6 +14,7 @@ export const metadata: Metadata = {
   title: "Modern Bounce House Rentals in Los Angeles | Bounce Party LA",
   description:
     "Modern bounce houses, soft play, bubble houses and party rentals delivered across Los Angeles. Browse rentals and book your event online.",
+  robots: { index: true, follow: true },
   alternates: {
     canonical: "/",
   },
@@ -25,17 +27,17 @@ const homepageStructuredData = {
   "@graph": [
     {
       "@type": "WebSite",
-      "@id": "https://bounceparty.us/#website",
+      "@id": `${publicSeoUrl("/")}#website`,
       name: "Bounce Party LA",
-      url: "https://bounceparty.us",
+      url: publicSeoUrl("/"),
       description:
         "Modern bounce houses, soft play, bubble houses and party rentals in Los Angeles.",
     },
     {
       "@type": "LocalBusiness",
-      "@id": "https://bounceparty.us/#localbusiness",
+      "@id": `${publicSeoUrl("/")}#localbusiness`,
       name: "Bounce Party LA",
-      url: "https://bounceparty.us",
+      url: publicSeoUrl("/"),
       telephone: "+1-747-272-2603",
       email: "bouncepartyla@gmail.com",
       priceRange: "$$",

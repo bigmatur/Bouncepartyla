@@ -12,6 +12,7 @@ export const metadata: Metadata = {
   title: "Party Rentals",
   description:
     "Browse modern bounce houses, soft play, bubble houses and party rentals from Bounce Party LA.",
+  robots: { index: true, follow: true },
   alternates: {
     canonical: "/catalog",
   },

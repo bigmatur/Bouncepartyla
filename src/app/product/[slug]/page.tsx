@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import PublicBookingShell from "@/components/public/PublicBookingShell";
 import PublicAvailabilityCard from "@/components/public/PublicAvailabilityCard";
 import ProductPhotoCarousel from "@/components/public/ProductPhotoCarousel";
+import { publicProductSeoPath, publicSeoUrl } from "@/lib/seo/public-site";
 import {
   getPublicCatalogCategories,
   getPublicProductBySlug,
@@ -51,8 +52,9 @@ export async function generateMetadata({
       product?.short_description ||
       product?.description ||
       "Bounce Party LA rental details.",
+    robots: { index: Boolean(product), follow: true },
     alternates: {
-      canonical: `/product/${encodeURIComponent(slug)}`,
+      canonical: publicProductSeoPath(product?.public_slug || slug),
     },
     openGraph: product?.image_url
       ? {
@@ -89,6 +91,7 @@ export default async function PublicProductPage({
     categories.find((item) => item.id === product.category_id) || null;
 
   const title = product.public_title || product.name;
+  const canonicalUrl = publicSeoUrl(publicProductSeoPath(product.public_slug || slug));
   const productStructuredData = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -97,13 +100,13 @@ export default async function PublicProductPage({
       product.short_description ||
       product.description ||
       "Bounce Party LA rental.",
-    url: `https://bounceparty.us/product/${encodeURIComponent(slug)}`,
+    url: canonicalUrl,
     ...(product.image_url ? { image: [product.image_url] } : {}),
     offers: {
       "@type": "Offer",
       priceCurrency: "USD",
       price: Number(product.base_price || 0).toFixed(2),
-      url: `https://bounceparty.us/product/${encodeURIComponent(slug)}`,
+      url: canonicalUrl,
     },
   };
 
