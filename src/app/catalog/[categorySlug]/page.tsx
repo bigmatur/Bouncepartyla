@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import PublicBookingShell from "@/components/public/PublicBookingShell";
 import PublicProductCard from "@/components/public/PublicProductCard";
+import { publicCategorySeoPath } from "@/lib/seo/public-site";
 import {
   getPublicCatalogCategories,
   getPublicCatalogProducts,
@@ -37,8 +38,9 @@ export async function generateMetadata({
     description:
       category?.description ||
       "Browse Bounce Party LA rentals and continue into booking.",
+    robots: { index: Boolean(category), follow: true },
     alternates: {
-      canonical: `/catalog/${encodeURIComponent(categorySlug)}`,
+      canonical: publicCategorySeoPath(category?.slug || categorySlug),
     },
   };
 }
