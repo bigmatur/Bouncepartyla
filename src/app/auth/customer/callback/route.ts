@@ -4,6 +4,7 @@ import {
 } from "next/server";
 
 import { safeNextPath } from "@/lib/auth/access";
+import { customerLoginPath, safeCustomerNextPath } from "@/lib/auth/customer-login-path";
 import {
   PRIVACY_POLICY_VERSION,
   TERMS_OF_SERVICE_VERSION,
@@ -151,7 +152,16 @@ function normalizeOtpType(
 function redirectToLogin(
   request: NextRequest,
   error: string,
+  nextPath: string,
 ) {
+  // This callback is also used by the shared staff login form. Preserve
+  // its existing error destination for staff requests.
+  if (nextPath.startsWith("/account")) {
+    return NextResponse.redirect(
+      new URL(customerLoginPath(nextPath, error), request.url),
+    );
+  }
+
   const url = new URL(
     "/login",
     request.url,
@@ -184,18 +194,12 @@ function redirectToSignup(
 
   url.searchParams.set(
     "next",
-    nextPath,
+    safeCustomerNextPath(nextPath),
   );
 
   return NextResponse.redirect(
     url,
   );
-}
-
-function safeCustomerNextPath(nextPath: string) {
-  return nextPath.startsWith("/account")
-    ? nextPath
-    : "/account";
 }
 
 export async function GET(
@@ -235,6 +239,7 @@ export async function GET(
     return redirectToLogin(
       request,
       "The login link is invalid or has expired.",
+      nextPath,
     );
   }
 
@@ -285,6 +290,7 @@ export async function GET(
     return redirectToLogin(
       request,
       "The login link is invalid or has expired.",
+      nextPath,
     );
   }
 
@@ -307,6 +313,7 @@ export async function GET(
     return redirectToLogin(
       request,
       "We could not activate your account. Please contact Bounce Party LA.",
+      nextPath,
     );
   }
 
@@ -377,7 +384,7 @@ export async function GET(
 
     return NextResponse.redirect(
       new URL(
-        nextPath,
+        safeCustomerNextPath(nextPath),
         request.url,
       ),
     );
@@ -390,18 +397,21 @@ export async function GET(
       return redirectToLogin(
         request,
         "We could not find a customer account connected to this email. If you are new, choose Create account.",
+        nextPath,
       );
 
     case "multiple_customers":
       return redirectToLogin(
         request,
         "This email is connected to more than one customer record. Please contact Bounce Party LA to activate your account.",
+        nextPath,
       );
 
     case "account_inactive":
       return redirectToLogin(
         request,
         "This customer account is currently inactive.",
+        nextPath,
       );
 
     case "signup_name_missing":
@@ -430,6 +440,7 @@ export async function GET(
       return redirectToLogin(
         request,
         "We could not activate your account. Please contact Bounce Party LA.",
+        nextPath,
       );
   }
 }
