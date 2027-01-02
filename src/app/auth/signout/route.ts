@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { customerLoginPath } from "@/lib/auth/customer-login-path";
 
 export async function POST(request: NextRequest) {
   const supabase = await createClient();
@@ -10,7 +11,11 @@ export async function POST(request: NextRequest) {
     console.error("Sign out error:", error.message);
   }
 
-  return NextResponse.redirect(new URL("/login", request.url), {
+  const destination = new URL(request.url).searchParams.get("mode") === "customer"
+    ? customerLoginPath()
+    : "/login";
+
+  return NextResponse.redirect(new URL(destination, request.url), {
     status: 303,
   });
 }

@@ -347,7 +347,7 @@ export default function CustomerShell({
                     ))}
                   </div>
 
-                  <form action="/auth/signout" method="post">
+                  <form action={role === "customer" ? "/auth/signout?mode=customer" : "/auth/signout"} method="post">
                     <button
                       type="submit"
                       className="w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-xs font-semibold text-[#3a342d] transition hover:border-red-200 hover:bg-red-50 hover:text-red-700"
@@ -492,7 +492,7 @@ export default function CustomerShell({
                     </div>
                   )}
 
-                  <form action="/auth/signout" method="post" className="mt-2">
+                  <form action={role === "customer" ? "/auth/signout?mode=customer" : "/auth/signout"} method="post" className="mt-2">
                     <button
                       type="submit"
                       className="w-full rounded-xl border border-red-100 bg-white px-3 py-2.5 text-xs font-semibold text-red-700 transition hover:bg-red-50"
