@@ -8,6 +8,7 @@ import {
   safeNextPath,
 } from "@/lib/auth/access";
 import { createClient } from "@/lib/supabase/server";
+import { resolveLoginContext } from "@/lib/auth/customer-login-path";
 
 import {
   loginAction,
@@ -40,17 +41,10 @@ export default async function LoginPage({
   const params =
     await searchParams;
 
-  const nextPath =
-    safeNextPath(
-      params.next,
-    ) || "/admin";
-
-  const customerMode =
-    params.mode ===
-      "customer" ||
-    nextPath.startsWith(
-      "/account",
-    );
+  const { nextPath, customerMode } = resolveLoginContext(
+    safeNextPath(params.next),
+    params.mode,
+  );
 
   const supabase =
     await createClient();
@@ -68,7 +62,7 @@ export default async function LoginPage({
     redirect(
       resolvePostLoginPath(
         access,
-        params.next,
+        customerMode ? nextPath : params.next,
       ),
     );
   }
